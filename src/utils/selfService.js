@@ -265,35 +265,97 @@ export async function appendItemsToSelfServiceOrder(existingOrder, newItems, ext
   return data
 }
 
-export async function updateSelfServiceOrderStatus(orderId, status) {
+export const PAYMENT_STATUS_META = {
+  unpaid: { label: 'Belum Bayar', bg: '#fef3c7', color: '#b45309' },
+  claimed_paid: { label: 'Klaim Sudah Bayar QRIS (Cek Mutasi)', bg: '#dbeafe', color: '#1d4ed8' },
+  paid: { label: 'LUNAS ✓', bg: '#d1fae5', color: '#047857' },
+}
+
+export function getOrderPaymentStatus(order) {
+  if (!order) return 'unpaid'
+  if (order.payment_status === 'paid') return 'paid'
+  if (order.payment_status === 'claimed_paid') return 'claimed_paid'
+  if ((order.notes || '').includes('[QRIS_PAID_CLAIMED]')) return 'claimed_paid'
+  return 'unpaid'
+}
+
+export async function claimQrisPaid(order) {
+  // Try updating payment_status column first; fall back to notes tag if column not migrated yet
+  const { data, error } = await supabase
+    .from('self_service_orders')
+    .update({ payment_status: 'claimed_paid' })
+    .eq('id', order.id)
+    .select()
+    .single()
+
+  if (!error && data) {
+    triggerOrderPush(data.store_code, {
+      ...data,
+      customer_name: `${data.customer_name} (✅ Sudah Bayar QRIS)`,
+    })
+    return data
+  }
+
+  const taggedNotes = [order.notes, '[QRIS_PAID_CLAIMED]'].filter(Boolean).join(' ')
+  const { data: fallbackData, error: fbErr } = await supabase
+    .from('self_service_orders')
+    .update({ notes: taggedNotes })
+    .eq('id', order.id)
+    .select()
+    .single()
+
+  if (fbErr) throw new Error(fbErr.message)
+  if (fallbackData) {
+    triggerOrderPush(fallbackData.store_code, {
+      ...fallbackData,
+      customer_name: `${fallbackData.customer_name} (✅ Sudah Bayar QRIS)`,
+    })
+  }
+  return fallbackData
+}
+
+export async function updateSelfServiceOrderStatus(orderId, status, paymentStatus = null) {
+  const patch = { status }
+  if (paymentStatus) patch.payment_status = paymentStatus
   const { error } = await supabase
     .from('self_service_orders')
-    .update({ status })
+    .update(patch)
     .eq('id', orderId)
+
+  if (error && paymentStatus) {
+    // Retry without payment_status if column hasn't been added yet
+    const { error: err2 } = await supabase
+      .from('self_service_orders')
+      .update({ status })
+      .eq('id', orderId)
+    if (err2) throw new Error(err2.message)
+    return
+  }
 
   if (error) throw new Error(error.message)
 }
 
 /**
  * Import a cloud Self-Service order into local Dexie POS queue/transactions
- * so Kasir can process payment, print receipt, and record it in Reports.
+ * so Kasir can process payment (or jump straight to Barista if QRIS is verified paid).
  */
-export async function importSelfServiceOrderToPos(ssOrder) {
+export async function importSelfServiceOrderToPos(ssOrder, isVerifiedPaid = false) {
   const receiptNo = `${ssOrder.order_code}-${Date.now().toString().slice(-4)}`
+  const totalAmount = Number(ssOrder.total || 0)
   const txId = await db.transactions.add({
     receiptNo,
     createdAt: ssOrder.created_at || new Date().toISOString(),
     orderType: ssOrder.table_no && ssOrder.table_no !== 'Takeaway' ? 'dine_in' : 'takeaway',
     platform: 'direct',
     paymentMethod: ssOrder.payment_method || 'cash',
-    status: 'waiting_payment',
+    status: isVerifiedPaid ? 'on_process' : 'waiting_payment',
     customerName: `${ssOrder.customer_name} • Meja ${ssOrder.table_no}`,
-    notes: ssOrder.notes || '',
-    subtotal: Number(ssOrder.total || 0),
+    notes: (ssOrder.notes || '').replace('[QRIS_PAID_CLAIMED]', '').trim(),
+    subtotal: totalAmount,
     tax: 0,
     discount: 0,
-    total: Number(ssOrder.total || 0),
-    paidAmount: 0,
+    total: totalAmount,
+    paidAmount: isVerifiedPaid ? totalAmount : 0,
     changeAmount: 0,
   })
 
@@ -317,7 +379,11 @@ export async function importSelfServiceOrderToPos(ssOrder) {
     )
   }
 
-  await updateSelfServiceOrderStatus(ssOrder.id, 'preparing')
+  await updateSelfServiceOrderStatus(
+    ssOrder.id,
+    'preparing',
+    isVerifiedPaid ? 'paid' : null
+  )
   return txId
 }
 

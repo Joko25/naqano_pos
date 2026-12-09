@@ -7,8 +7,10 @@ import { useCartStore } from '../../store/cartStore'
 import { toast } from '../ui'
 import PaymentModal from '../Payment/PaymentModal'
 import {
+  PAYMENT_STATUS_META,
   SELF_SERVICE_STATUS,
   fetchActiveSelfServiceOrders,
+  getOrderPaymentStatus,
   getStoreCode,
   importSelfServiceOrderToPos,
   subscribeSelfServiceOrders,
@@ -50,12 +52,16 @@ export default function QueuePage({ onNavigate }) {
     setSsOrders(list)
   }
 
-  async function handleAcceptSelfService(ssOrder) {
+  async function handleAcceptSelfService(ssOrder, isVerifiedPaid = false) {
     if (busySsId) return
     setBusySsId(ssOrder.id)
     try {
-      await importSelfServiceOrderToPos(ssOrder)
-      toast.success(`Pesanan ${ssOrder.order_code} masuk ke Antrean POS!`)
+      await importSelfServiceOrderToPos(ssOrder, isVerifiedPaid)
+      toast.success(
+        isVerifiedPaid
+          ? `Pesanan ${ssOrder.order_code} LUNAS QRIS & masuk antrean Barista! ☕`
+          : `Pesanan ${ssOrder.order_code} masuk ke Antrean POS!`
+      )
       await Promise.all([loadOrders(), loadSelfService()])
     } catch (err) {
       toast.error(`Gagal memproses pesanan: ${err.message}`)
@@ -178,39 +184,84 @@ export default function QueuePage({ onNavigate }) {
           <div className="order-list">
             {ssOrders.map(order => {
               const st = SELF_SERVICE_STATUS[order.status] || SELF_SERVICE_STATUS.pending
+              const payStatus = getOrderPaymentStatus(order)
+              const payMeta = PAYMENT_STATUS_META[payStatus]
+              const cleanNotes = (order.notes || '').replace('[QRIS_PAID_CLAIMED]', '').trim()
               return (
                 <div key={order.id} className="order-card waiting" style={{ borderLeft: `4px solid ${st.color}` }}>
                   <div className="order-card-header">
                     <div className="order-receipt-no">{order.order_code} • Meja {order.table_no}</div>
                     <span style={{ fontSize: 12, fontWeight: 700, color: st.color }}>{st.label}</span>
                   </div>
-                  <div className="order-meta" style={{ display: 'flex', justifyContent: 'space-between', fontSize: 13, marginBottom: 8 }}>
-                    <span>👤 {order.customer_name} ({order.payment_method === 'qris' ? 'QRIS' : 'Kasir'})</span>
+                  <div className="order-meta" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 6, fontSize: 13, marginBottom: 8 }}>
+                    <span>👤 {order.customer_name} ({order.payment_method === 'qris' ? '📱 QRIS' : '💵 Kasir'})</span>
+                    <span
+                      style={{
+                        fontSize: 11,
+                        fontWeight: 800,
+                        padding: '3px 9px',
+                        borderRadius: 999,
+                        background: payMeta.bg,
+                        color: payMeta.color,
+                      }}
+                    >
+                      {payMeta.label}
+                    </span>
                     <strong>{formatRp(order.total)}</strong>
                   </div>
                   <div className="order-items-list" style={{ fontSize: 13, marginBottom: 10 }}>
                     {(order.items || []).map((it, idx) => (
                       <div key={idx}>• {it.qty}x {it.name} {it.temp && it.temp !== 'None' ? `(${it.temp})` : ''}</div>
                     ))}
-                    {order.notes && <div style={{ color: '#b45309', marginTop: 4 }}>Catatan: {order.notes}</div>}
+                    {cleanNotes && <div style={{ color: '#b45309', marginTop: 4 }}>Catatan: {cleanNotes}</div>}
                   </div>
                   <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                    {order.status === 'pending' && order.payment_method === 'qris' && (
+                      <button
+                        className="btn btn-green"
+                        style={{ fontSize: 12, padding: '7px 12px' }}
+                        disabled={busySsId === order.id}
+                        onClick={() => handleAcceptSelfService(order, true)}
+                      >
+                        ✓ Lunas QRIS & Proses
+                      </button>
+                    )}
                     {order.status === 'pending' && (
-                      <button className="btn btn-primary" style={{ fontSize: 12, padding: '7px 12px' }} onClick={() => handleAcceptSelfService(order)}>
-                        ✓ Terima ke POS
+                      <button
+                        className="btn btn-primary"
+                        style={{ fontSize: 12, padding: '7px 12px' }}
+                        disabled={busySsId === order.id}
+                        onClick={() => handleAcceptSelfService(order, false)}
+                      >
+                        {order.payment_method === 'qris' ? 'Terima (Belum Bayar)' : '✓ Terima ke POS'}
                       </button>
                     )}
                     {order.status === 'preparing' && (
-                      <button className="btn btn-primary" style={{ fontSize: 12, padding: '7px 12px' }} onClick={() => handleUpdateSelfService(order.id, 'ready')}>
+                      <button
+                        className="btn btn-primary"
+                        style={{ fontSize: 12, padding: '7px 12px' }}
+                        disabled={busySsId === order.id}
+                        onClick={() => handleUpdateSelfService(order.id, 'ready')}
+                      >
                         ✨ Siap Diambil
                       </button>
                     )}
                     {order.status === 'ready' && (
-                      <button className="btn btn-outline" style={{ fontSize: 12, padding: '7px 12px' }} onClick={() => handleUpdateSelfService(order.id, 'completed')}>
+                      <button
+                        className="btn btn-outline"
+                        style={{ fontSize: 12, padding: '7px 12px' }}
+                        disabled={busySsId === order.id}
+                        onClick={() => handleUpdateSelfService(order.id, 'completed')}
+                      >
                         Selesai
                       </button>
                     )}
-                    <button className="btn btn-outline" style={{ fontSize: 12, padding: '7px 12px', color: '#ef4444' }} onClick={() => handleUpdateSelfService(order.id, 'canceled')}>
+                    <button
+                      className="btn btn-outline"
+                      style={{ fontSize: 12, padding: '7px 12px', color: '#ef4444' }}
+                      disabled={busySsId === order.id}
+                      onClick={() => handleUpdateSelfService(order.id, 'canceled')}
+                    >
                       Tolak
                     </button>
                   </div>

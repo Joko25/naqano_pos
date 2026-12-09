@@ -25,11 +25,15 @@ create table if not exists public.self_service_orders (
   customer_name text not null default 'Tamu',
   notes text default '',
   payment_method text not null default 'cash', -- 'cash' | 'qris'
+  payment_status text not null default 'unpaid', -- 'unpaid' | 'claimed_paid' | 'paid'
   items jsonb not null default '[]'::jsonb,
   total numeric not null default 0,
   status text not null default 'pending', -- 'pending' | 'preparing' | 'ready' | 'completed' | 'canceled'
   created_at timestamptz not null default now()
 );
+
+alter table public.self_service_orders
+  add column if not exists payment_status text not null default 'unpaid';
 
 create index if not exists idx_ss_orders_store_status
   on public.self_service_orders (store_code, status, created_at desc);

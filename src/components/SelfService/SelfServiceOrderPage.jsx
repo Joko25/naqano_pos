@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
+import QRCode from 'qrcode'
 import {
   Search,
   ShoppingBag,
@@ -9,14 +10,19 @@ import {
   CheckCircle2,
   Coffee,
   Sparkles,
+  Download,
 } from 'lucide-react'
 import { formatRp } from '../../utils/format'
+import { generateDynamicQRIS } from '../../utils/qris'
 import {
+  PAYMENT_STATUS_META,
   SELF_SERVICE_STATUS,
   appendItemsToSelfServiceOrder,
+  claimQrisPaid,
   createSelfServiceOrder,
   fetchPublicMenu,
   fetchSelfServiceOrderById,
+  getOrderPaymentStatus,
   getStoreCode,
   playOrderChime,
   subscribeSelfServiceOrders,
@@ -56,6 +62,47 @@ export default function SelfServiceOrderPage() {
 
   const [addingMore, setAddingMore] = useState(false)
   const [gameOpen, setGameOpen] = useState(false)
+  const [qrisImgUrl, setQrisImgUrl] = useState('')
+  const [claimingPaid, setClaimingPaid] = useState(false)
+
+  // Generate dynamic QRIS image whenever customer has an active QRIS order
+  useEffect(() => {
+    if (
+      !activeOrder ||
+      activeOrder.payment_method !== 'qris' ||
+      !menu?.qrisNumber
+    ) {
+      setQrisImgUrl('')
+      return
+    }
+    const dynamicPayload = generateDynamicQRIS(
+      menu.qrisNumber,
+      Math.round(Number(activeOrder.total || 0))
+    )
+    QRCode.toDataURL(dynamicPayload, {
+      width: 260,
+      margin: 2,
+      color: { dark: '#083344', light: '#ffffff' },
+    })
+      .then(setQrisImgUrl)
+      .catch(() => setQrisImgUrl(''))
+  }, [activeOrder?.id, activeOrder?.total, activeOrder?.payment_method, menu?.qrisNumber])
+
+  async function handleClaimQrisPaid() {
+    if (!activeOrder || claimingPaid) return
+    setClaimingPaid(true)
+    try {
+      const updated = await claimQrisPaid(activeOrder)
+      if (updated) {
+        setActiveOrder(updated)
+        sessionStorage.setItem('naqano_ss_active_order', JSON.stringify(updated))
+      }
+    } catch (err) {
+      alert(`Gagal mengirim konfirmasi bayar: ${err.message}`)
+    } finally {
+      setClaimingPaid(false)
+    }
+  }
 
   useEffect(() => {
     fetchPublicMenu(storeCode).then((data) => {
@@ -344,6 +391,98 @@ export default function SelfServiceOrderPage() {
               {activeOrder.payment_method === 'qris' ? 'QRIS' : 'Bayar di Kasir'}).
               Tunjukkan kode <strong>{activeOrder.order_code}</strong> ke kasir ya!
             </p>
+
+            {/* Dynamic QRIS Payment Card */}
+            {activeOrder.payment_method === 'qris' &&
+              activeOrder.status !== 'canceled' && (() => {
+                const payStatus = getOrderPaymentStatus(activeOrder)
+                const payMeta = PAYMENT_STATUS_META[payStatus]
+                return (
+                  <div
+                    style={{
+                      width: '100%',
+                      background: '#ffffff',
+                      border: '2px solid #0097b2',
+                      borderRadius: 18,
+                      padding: '16px 14px',
+                      display: 'flex',
+                      flexDirection: 'column',
+                      alignItems: 'center',
+                      gap: 10,
+                    }}
+                  >
+                    <div
+                      style={{
+                        fontSize: 12,
+                        fontWeight: 800,
+                        padding: '4px 12px',
+                        borderRadius: 999,
+                        background: payMeta.bg,
+                        color: payMeta.color,
+                      }}
+                    >
+                      Status Pembayaran: {payMeta.label}
+                    </div>
+
+                    {payStatus !== 'paid' && (
+                      <>
+                        {qrisImgUrl ? (
+                          <>
+                            <img
+                              src={qrisImgUrl}
+                              alt="QRIS Pembayaran"
+                              style={{
+                                width: 210,
+                                height: 210,
+                                borderRadius: 12,
+                                border: '1px solid #e2e8f0',
+                              }}
+                            />
+                            <div style={{ fontSize: 12, color: '#475569' }}>
+                              Scan / simpan QRIS di atas untuk bayar tepat{' '}
+                              <strong>{formatRp(activeOrder.total)}</strong>
+                            </div>
+                            <a
+                              href={qrisImgUrl}
+                              download={`QRIS-${activeOrder.order_code}.png`}
+                              style={{
+                                display: 'inline-flex',
+                                alignItems: 'center',
+                                gap: 6,
+                                fontSize: 12,
+                                fontWeight: 700,
+                                color: '#0097b2',
+                                textDecoration: 'none',
+                              }}
+                            >
+                              <Download size={14} /> Simpan Gambar QRIS
+                            </a>
+                          </>
+                        ) : (
+                          <div style={{ fontSize: 12, color: '#64748b' }}>
+                            Scan QRIS di meja kasir sesuai total{' '}
+                            <strong>{formatRp(activeOrder.total)}</strong>.
+                          </div>
+                        )}
+
+                        {payStatus === 'unpaid' && (
+                          <button
+                            type="button"
+                            className="ss-submit-btn"
+                            disabled={claimingPaid}
+                            onClick={handleClaimQrisPaid}
+                            style={{ background: 'linear-gradient(135deg, #10b981 0%, #059669 100%)' }}
+                          >
+                            {claimingPaid
+                              ? 'Mengirim Konfirmasi...'
+                              : '✅ Saya Sudah Bayar QRIS'}
+                          </button>
+                        )}
+                      </>
+                    )}
+                  </div>
+                )
+              })()}
 
             <div style={{ display: 'flex', gap: 10, width: '100%', flexWrap: 'wrap' }}>
               {activeOrder.status !== 'completed' && activeOrder.status !== 'canceled' && (
