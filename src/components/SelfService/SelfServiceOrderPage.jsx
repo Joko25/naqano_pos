@@ -16,6 +16,7 @@ import {
   createSelfServiceOrder,
   fetchPublicMenu,
   getStoreCode,
+  playOrderChime,
   subscribeSelfServiceOrders,
 } from '../../utils/selfService'
 import './SelfService.css'
@@ -66,12 +67,15 @@ export default function SelfServiceOrderPage() {
     const unsub = subscribeSelfServiceOrders(storeCode, (payload) => {
       const row = payload.new
       if (row && row.id === activeOrder.id) {
+        if (row.status === 'ready' && activeOrder.status !== 'ready') {
+          playOrderChime()
+        }
         setActiveOrder(row)
         sessionStorage.setItem('naqano_ss_active_order', JSON.stringify(row))
       }
     })
     return unsub
-  }, [activeOrder?.id, storeCode])
+  }, [activeOrder?.id, activeOrder?.status, storeCode])
 
   const categories = useMemo(() => {
     if (!menu) return ['Semua']
@@ -225,6 +229,28 @@ export default function SelfServiceOrderPage() {
             >
               {statusMeta.label}
             </div>
+
+            {activeOrder.status !== 'canceled' && (
+              <div className="ss-stepper">
+                {[
+                  { step: 1, label: 'Diterima' },
+                  { step: 2, label: 'Diseduh ☕' },
+                  { step: 3, label: 'Siap Diambil!' },
+                ].map((s) => {
+                  const isDone = statusMeta.step > s.step
+                  const isCurrent = statusMeta.step === s.step
+                  return (
+                    <div
+                      key={s.step}
+                      className={`ss-step ${isDone ? 'done' : isCurrent ? 'active' : ''}`}
+                    >
+                      <div className="ss-step-dot">{isDone ? '✓' : s.step}</div>
+                      <span>{s.label}</span>
+                    </div>
+                  )
+                })}
+              </div>
+            )}
             <p style={{ fontSize: 13, color: '#475569', maxWidth: 400, lineHeight: 1.5 }}>
               Terima kasih <strong>{activeOrder.customer_name}</strong>! Total pesananmu{' '}
               <strong>{formatRp(activeOrder.total)}</strong> (

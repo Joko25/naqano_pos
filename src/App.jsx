@@ -24,6 +24,12 @@ import { db, getAllSettings } from './db'
 import { useCartStore } from './store/cartStore'
 import { runDailyAutoBackup } from './utils/autoBackup'
 import { supabase } from './lib/supabase'
+import {
+  fetchActiveSelfServiceOrders,
+  getStoreCode,
+  playOrderChime,
+  subscribeSelfServiceOrders,
+} from './utils/selfService'
 import './App.css'
 
 const NAV_ITEMS = [
@@ -57,6 +63,7 @@ function POSApp() {
   const [isReady, setIsReady] = useState(false)
   const [needsOwnerSetup, setNeedsOwnerSetup] = useState(false)
   const [currentUser, setCurrentUser] = useState(null)
+  const [pendingSsCount, setPendingSsCount] = useState(0)
 
   const { items, getTotal } = useCartStore()
   const itemCount = items.reduce((s, i) => s + i.qty, 0)
@@ -114,7 +121,29 @@ function POSApp() {
     })
 
     const tick = setInterval(() => setNow(new Date()), 1000)
-    return () => clearInterval(tick)
+
+    // Global real-time listener for Self-Service QR Orders across all POS pages
+    const storeCode = getStoreCode()
+    const refreshPendingCount = async () => {
+      const active = await fetchActiveSelfServiceOrders(storeCode)
+      setPendingSsCount(active.filter(o => o.status === 'pending').length)
+    }
+    refreshPendingCount()
+
+    const unsubSs = subscribeSelfServiceOrders(storeCode, (payload) => {
+      if (payload.eventType === 'INSERT') {
+        playOrderChime()
+        toast.info(
+          `🔔 Pesanan QR Meja ${payload.new?.table_no || ''} (${payload.new?.order_code || ''}) masuk!`
+        )
+      }
+      refreshPendingCount()
+    })
+
+    return () => {
+      clearInterval(tick)
+      unsubSs()
+    }
   }, [isAuthenticated])
 
   if (!isAuthenticated) return <AuthPage onLoginSuccess={() => setIsAuthenticated(true)} />
@@ -167,8 +196,30 @@ function POSApp() {
                 onClick={() => handleNavigate(id)}
                 title={label}
               >
-                <span className="nav-icon">
+                <span className="nav-icon" style={{ position: 'relative' }}>
                   <Icon size={18} strokeWidth={2} />
+                  {id === 'queue' && pendingSsCount > 0 && (
+                    <span
+                      style={{
+                        position: 'absolute',
+                        top: -6,
+                        right: -8,
+                        minWidth: 17,
+                        height: 17,
+                        borderRadius: 999,
+                        background: '#ef4444',
+                        color: '#fff',
+                        fontSize: 10,
+                        fontWeight: 800,
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        padding: '0 4px',
+                      }}
+                    >
+                      {pendingSsCount}
+                    </span>
+                  )}
                 </span>
                 <span className="nav-label">{label}</span>
               </button>
