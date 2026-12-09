@@ -60,6 +60,33 @@ class SoundFX {
   constructor() {
     this.ctx = null;
     this.muted = false;
+    this.bgm = new Audio("assets/bgm-lofi.m4a");
+    this.bgm.loop = true;
+    this.bgm.volume = 0.28;
+  }
+
+  startBgm() {
+    if (this.muted) return;
+    this.bgm.playbackRate = 1.0;
+    this.bgm.play().catch(() => {});
+  }
+
+  setBgmSpeed(rate) {
+    this.bgm.playbackRate = rate;
+  }
+
+  stopBgm() {
+    this.bgm.pause();
+    this.bgm.currentTime = 0;
+  }
+
+  setMuted(isMuted) {
+    this.muted = isMuted;
+    if (isMuted) {
+      this.bgm.pause();
+    } else if (state.running) {
+      this.bgm.play().catch(() => {});
+    }
   }
 
   ensure() {
@@ -393,8 +420,13 @@ function serveToSlot(slotIdx) {
     if (state.combo > state.bestCombo) state.bestCombo = state.combo;
 
     // Shift progression
-    if (state.cupsServed >= 10) state.shift = 3;
-    else if (state.cupsServed >= 4) state.shift = 2;
+    if (state.cupsServed >= 10) {
+      state.shift = 3;
+      sfx.setBgmSpeed(1.08);
+    } else if (state.cupsServed >= 4) {
+      state.shift = 2;
+      sfx.setBgmSpeed(1.03);
+    }
 
     sfx.serve(state.combo);
     spawnFloatText(`+${earned}`, cardEl);
@@ -431,6 +463,7 @@ function serveToSlot(slotIdx) {
 function endGame() {
   state.running = false;
   if (state.rafId) cancelAnimationFrame(state.rafId);
+  sfx.stopBgm();
   sfx.finish();
 
   if (state.score > state.bestScore) {
@@ -527,6 +560,7 @@ function startGame() {
   state.lastTick = performance.now();
 
   els.overlayModal.classList.add("hidden");
+  sfx.startBgm();
   setHost("Shift dimulai! Racik pesanan pertama secepat mungkin ya! ☕✨", "happy");
 
   spawnCustomer(0);
@@ -556,7 +590,7 @@ els.startBtn.addEventListener("click", startGame);
 els.restartBtn.addEventListener("click", startGame);
 
 els.muteBtn.addEventListener("click", () => {
-  sfx.muted = !sfx.muted;
+  sfx.setMuted(!sfx.muted);
   els.muteBtn.textContent = sfx.muted ? "🔇" : "🔊";
 });
 
