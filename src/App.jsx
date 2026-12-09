@@ -30,6 +30,8 @@ import {
   playOrderChime,
   requestOrderNotificationPermission,
   showOrderNotification,
+  startOrderAlarm,
+  stopOrderAlarm,
   subscribeSelfServiceOrders,
   unlockOrderAudio,
 } from './utils/selfService'
@@ -68,9 +70,20 @@ function POSApp() {
   const [needsOwnerSetup, setNeedsOwnerSetup] = useState(false)
   const [currentUser, setCurrentUser] = useState(null)
   const [pendingSsCount, setPendingSsCount] = useState(0)
+  const [alarmMuted, setAlarmMuted] = useState(false)
   const [notifPerm, setNotifPerm] = useState(() =>
     typeof Notification !== 'undefined' ? Notification.permission : 'unsupported'
   )
+
+  // Continuous GoFood-style merchant alarm while there are unconfirmed pending QR orders
+  useEffect(() => {
+    if (pendingSsCount > 0 && !alarmMuted) {
+      startOrderAlarm()
+    } else {
+      stopOrderAlarm()
+    }
+    return () => stopOrderAlarm()
+  }, [pendingSsCount, alarmMuted])
 
   const { items, getTotal } = useCartStore()
   const itemCount = items.reduce((s, i) => s + i.qty, 0)
@@ -145,7 +158,8 @@ function POSApp() {
     const notifyNewOrder = (order) => {
       if (!order?.id || seenIds.has(order.id)) return
       seenIds.add(order.id)
-      playOrderChime()
+      setAlarmMuted(false)
+      playOrderChime(true)
       toast.info(
         `🔔 Pesanan QR Meja ${order.table_no || ''} (${order.order_code || ''}) masuk!`
       )
@@ -421,35 +435,64 @@ function POSApp() {
         </header>
 
         {/* Global Mobile & Desktop Alert Banner for Incoming QR Self-Service Orders */}
-        {pendingSsCount > 0 && page !== 'queue' && (
+        {pendingSsCount > 0 && (
           <div
-            onClick={() => setPage('queue')}
             style={{
               background: 'linear-gradient(135deg, #ef4444 0%, #dc2626 100%)',
               color: '#fff',
-              padding: '10px 16px',
+              padding: '10px 14px',
               display: 'flex',
               alignItems: 'center',
               justifyContent: 'space-between',
-              gap: 10,
-              cursor: 'pointer',
+              gap: 8,
               fontSize: 13,
               fontWeight: 800,
               boxShadow: '0 4px 14px rgba(239,68,68,0.35)',
             }}
           >
-            <span>🔔 {pendingSsCount} Pesanan QR Meja baru menunggu konfirmasi!</span>
             <span
-              style={{
-                background: 'rgba(255,255,255,0.22)',
-                padding: '4px 10px',
-                borderRadius: 999,
-                fontSize: 12,
-                whiteSpace: 'nowrap',
-              }}
+              onClick={() => setPage('queue')}
+              style={{ cursor: 'pointer', flex: 1 }}
             >
-              Lihat Antrean →
+              🔔 {pendingSsCount} Pesanan QR Meja menunggu konfirmasi!
             </span>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+              <button
+                type="button"
+                onClick={() => setAlarmMuted(m => !m)}
+                style={{
+                  border: '1px solid rgba(255,255,255,0.45)',
+                  background: 'rgba(0,0,0,0.18)',
+                  color: '#fff',
+                  padding: '4px 9px',
+                  borderRadius: 999,
+                  fontSize: 11,
+                  fontWeight: 800,
+                  cursor: 'pointer',
+                }}
+              >
+                {alarmMuted ? '🔊 Bunyikan' : '🔇 Diam'}
+              </button>
+              {page !== 'queue' && (
+                <button
+                  type="button"
+                  onClick={() => setPage('queue')}
+                  style={{
+                    border: 'none',
+                    background: 'rgba(255,255,255,0.24)',
+                    color: '#fff',
+                    padding: '4px 10px',
+                    borderRadius: 999,
+                    fontSize: 12,
+                    fontWeight: 800,
+                    cursor: 'pointer',
+                    whiteSpace: 'nowrap',
+                  }}
+                >
+                  Antrean →
+                </button>
+              )}
+            </div>
           </div>
         )}
 

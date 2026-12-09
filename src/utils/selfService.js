@@ -352,6 +352,7 @@ export function subscribeSelfServiceOrders(storeCode, onChange) {
 
 let sharedAudioCtx = null
 let audioUnlocked = false
+let alarmIntervalId = null
 
 export function unlockOrderAudio() {
   try {
@@ -369,7 +370,7 @@ export function unlockOrderAudio() {
   }
 }
 
-export function playOrderChime() {
+export function playOrderChime(loud = false) {
   try {
     const AudioCtx = window.AudioContext || window.webkitAudioContext
     if (!AudioCtx) return
@@ -380,27 +381,57 @@ export function playOrderChime() {
       sharedAudioCtx.resume()
     }
     const ctx = sharedAudioCtx
-    // Unmistakable double café service bell: "Ting-Tong! Ting-Tong!"
+    const vol = loud ? 0.62 : 0.34
+    // Loud GoFood/GrabFood merchant-style repeating alert melody
     const notes = [
-      { freq: 880, start: 0, dur: 0.22 },
-      { freq: 1174.66, start: 0.16, dur: 0.3 },
-      { freq: 880, start: 0.46, dur: 0.22 },
-      { freq: 1174.66, start: 0.62, dur: 0.38 },
+      { freq: 987.77, start: 0.0, dur: 0.16 },   // B5
+      { freq: 1318.51, start: 0.14, dur: 0.18 }, // E6
+      { freq: 1567.98, start: 0.28, dur: 0.28 }, // G6
+      { freq: 987.77, start: 0.62, dur: 0.16 },  // B5
+      { freq: 1318.51, start: 0.76, dur: 0.18 }, // E6
+      { freq: 1567.98, start: 0.90, dur: 0.34 }, // G6
     ]
     notes.forEach(({ freq, start, dur }) => {
-      const osc = ctx.createOscillator()
-      const gain = ctx.createGain()
-      osc.type = 'triangle'
-      osc.frequency.setValueAtTime(freq, ctx.currentTime + start)
-      gain.gain.setValueAtTime(0.32, ctx.currentTime + start)
-      gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + start + dur)
-      osc.connect(gain)
-      gain.connect(ctx.destination)
-      osc.start(ctx.currentTime + start)
-      osc.stop(ctx.currentTime + start + dur)
+      // Bright layered oscillators so it cuts through noisy café environment
+      ;['triangle', 'sine'].forEach((type, idx) => {
+        const osc = ctx.createOscillator()
+        const gain = ctx.createGain()
+        osc.type = type
+        osc.frequency.setValueAtTime(idx === 0 ? freq : freq * 2, ctx.currentTime + start)
+        const v = idx === 0 ? vol : vol * 0.28
+        gain.gain.setValueAtTime(v, ctx.currentTime + start)
+        gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + start + dur)
+        osc.connect(gain)
+        gain.connect(ctx.destination)
+        osc.start(ctx.currentTime + start)
+        osc.stop(ctx.currentTime + start + dur)
+      })
     })
   } catch {
     // ignore
+  }
+}
+
+export function startOrderAlarm() {
+  if (alarmIntervalId) return
+  const ring = () => {
+    playOrderChime(true)
+    try {
+      if (typeof navigator !== 'undefined' && navigator.vibrate) {
+        navigator.vibrate([300, 120, 300])
+      }
+    } catch {
+      // ignore
+    }
+  }
+  ring()
+  alarmIntervalId = setInterval(ring, 2600)
+}
+
+export function stopOrderAlarm() {
+  if (alarmIntervalId) {
+    clearInterval(alarmIntervalId)
+    alarmIntervalId = null
   }
 }
 
