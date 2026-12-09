@@ -14,7 +14,6 @@ import {
 } from 'lucide-react'
 import { formatRp } from '../../utils/format'
 import { generateDynamicQRIS } from '../../utils/qris'
-import LandingPage from '../Landing/LandingPage'
 import {
   PAYMENT_STATUS_META,
   SELF_SERVICE_STATUS,
@@ -115,7 +114,15 @@ export default function SelfServiceOrderPage() {
   }
 
   useEffect(() => {
+    if (!storeCode) {
+      window.location.replace('/')
+      return
+    }
     fetchPublicMenu(storeCode).then((data) => {
+      if (!data || data.notFound) {
+        window.location.replace('/')
+        return
+      }
       setMenu(data)
       setLoading(false)
     })
@@ -297,10 +304,7 @@ export default function SelfServiceOrderPage() {
   }
 
   if (!storeCode || !menu || menu.notFound) {
-    if (window.location.pathname !== '/') {
-      window.history.replaceState(null, '', '/')
-    }
-    return <LandingPage />
+    return null
   }
 
   const statusMeta =
