@@ -33,6 +33,7 @@ import {
   subscribeSelfServiceOrders,
   unlockOrderAudio,
 } from './utils/selfService'
+import { subscribeDeviceToPush } from './utils/webPush'
 import './App.css'
 
 const NAV_ITEMS = [
@@ -135,6 +136,9 @@ function POSApp() {
 
     // Global real-time + 10s polling fallback for Self-Service QR Orders
     const storeCode = getStoreCode()
+    if (typeof Notification !== 'undefined' && Notification.permission === 'granted') {
+      subscribeDeviceToPush(storeCode)
+    }
     const seenIds = new Set()
     let initialized = false
 
@@ -271,7 +275,12 @@ function POSApp() {
                 setNotifPerm(res)
                 playOrderChime()
                 if (res === 'granted') {
-                  toast.success('Notifikasi & suara pesanan QR aktif! 🔔')
+                  const subRes = await subscribeDeviceToPush(getStoreCode())
+                  if (subRes.ok) {
+                    toast.success('Push Notif Lock Screen & Bel aktif! 🔔')
+                  } else {
+                    toast.info(`Bel aktif! (Push background: ${subRes.reason})`)
+                  }
                 } else {
                   toast.info('Suara bel aktif! Izinkan notifikasi browser agar muncul saat tab ditutup.')
                 }
@@ -354,7 +363,12 @@ function POSApp() {
                   setNotifPerm(res)
                   playOrderChime()
                   if (res === 'granted') {
-                    toast.success('Notifikasi & bel pesanan aktif! 🔔')
+                    const subRes = await subscribeDeviceToPush(getStoreCode())
+                    if (subRes.ok) {
+                      toast.success('Push Notif Lock Screen & Bel aktif! 🔔')
+                    } else {
+                      toast.info(`Bel aktif! (Push background: ${subRes.reason})`)
+                    }
                   } else {
                     toast.info('Suara bel aktif! Izinkan notifikasi di pengaturan browser.')
                   }

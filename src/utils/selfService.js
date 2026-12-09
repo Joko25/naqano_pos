@@ -1,5 +1,6 @@
 import { db, getAllSettings } from '../db'
 import { supabase } from '../lib/supabase'
+import { triggerOrderPush } from './webPush'
 
 export const SELF_SERVICE_STATUS = {
   pending: { label: 'Menunggu Konfirmasi', color: '#f59e0b', step: 1 },
@@ -150,6 +151,7 @@ export async function createSelfServiceOrder({
       .single()
 
     if (!error && data) {
+      triggerOrderPush(payload.store_code, data)
       return { source: 'cloud', order: data }
     }
   } catch {
