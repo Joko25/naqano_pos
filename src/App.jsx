@@ -345,7 +345,58 @@ function POSApp() {
             <img src={shopLogo || '/bestari-logo.svg'} alt="Logo" className="brand-logo" />
             <span className="brand-name">{shopName}</span>
           </div>
-          <div className="topbar-right">
+          <div className="topbar-right" style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            {notifPerm !== 'granted' && notifPerm !== 'unsupported' && (
+              <button
+                type="button"
+                onClick={async () => {
+                  const res = await requestOrderNotificationPermission()
+                  setNotifPerm(res)
+                  playOrderChime()
+                  if (res === 'granted') {
+                    toast.success('Notifikasi & bel pesanan aktif! 🔔')
+                  } else {
+                    toast.info('Suara bel aktif! Izinkan notifikasi di pengaturan browser.')
+                  }
+                }}
+                style={{
+                  border: '1px solid rgba(255,255,255,0.4)',
+                  background: 'rgba(255,255,255,0.16)',
+                  color: '#fff',
+                  borderRadius: 999,
+                  padding: '5px 10px',
+                  fontSize: 11,
+                  fontWeight: 700,
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: 4,
+                  cursor: 'pointer',
+                }}
+              >
+                <Bell size={13} /> Bel
+              </button>
+            )}
+            {pendingSsCount > 0 && (
+              <button
+                type="button"
+                onClick={() => setPage('queue')}
+                style={{
+                  border: 'none',
+                  background: '#ef4444',
+                  color: '#fff',
+                  borderRadius: 999,
+                  padding: '5px 10px',
+                  fontSize: 11,
+                  fontWeight: 800,
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: 4,
+                  cursor: 'pointer',
+                }}
+              >
+                🔔 {pendingSsCount}
+              </button>
+            )}
             <div className="topbar-time">
               <div className="time-clock-row">
                 <Clock size={11} color="rgba(255,255,255,0.7)" strokeWidth={2} />
@@ -354,6 +405,39 @@ function POSApp() {
             </div>
           </div>
         </header>
+
+        {/* Global Mobile & Desktop Alert Banner for Incoming QR Self-Service Orders */}
+        {pendingSsCount > 0 && page !== 'queue' && (
+          <div
+            onClick={() => setPage('queue')}
+            style={{
+              background: 'linear-gradient(135deg, #ef4444 0%, #dc2626 100%)',
+              color: '#fff',
+              padding: '10px 16px',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: 10,
+              cursor: 'pointer',
+              fontSize: 13,
+              fontWeight: 800,
+              boxShadow: '0 4px 14px rgba(239,68,68,0.35)',
+            }}
+          >
+            <span>🔔 {pendingSsCount} Pesanan QR Meja baru menunggu konfirmasi!</span>
+            <span
+              style={{
+                background: 'rgba(255,255,255,0.22)',
+                padding: '4px 10px',
+                borderRadius: 999,
+                fontSize: 12,
+                whiteSpace: 'nowrap',
+              }}
+            >
+              Lihat Antrean →
+            </span>
+          </div>
+        )}
 
         {/* Main Content */}
         <main className="main-content">

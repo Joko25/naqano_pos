@@ -371,18 +371,46 @@ export async function requestOrderNotificationPermission() {
   }
 }
 
-export function showOrderNotification(order, onClick) {
+export async function showOrderNotification(order, onClick) {
+  // Vibrate on mobile phones (Android)
+  try {
+    if (typeof navigator !== 'undefined' && navigator.vibrate) {
+      navigator.vibrate([220, 100, 220])
+    }
+  } catch {
+    // ignore
+  }
+
   if (typeof Notification === 'undefined' || Notification.permission !== 'granted') {
     return
   }
+
+  const totalStr = Number(order?.total || 0).toLocaleString('id-ID')
+  const title = `🔔 Pesanan QR Meja ${order?.table_no || ''}`
+  const options = {
+    body: `${order?.customer_name || 'Tamu'} (${order?.order_code || ''}) • Rp ${totalStr}`,
+    icon: '/game/assets/naqano-logo-cropped.png',
+    badge: '/game/assets/naqano-logo-cropped.png',
+    tag: order?.id || 'naqano-qr-order',
+    vibrate: [220, 100, 220],
+    requireInteraction: true,
+  }
+
+  // Mobile Android Chrome / PWA requires ServiceWorkerRegistration.showNotification
   try {
-    const totalStr = Number(order?.total || 0).toLocaleString('id-ID')
-    const notif = new Notification(`🔔 Pesanan QR Meja ${order?.table_no || ''}`, {
-      body: `${order?.customer_name || 'Tamu'} (${order?.order_code || ''}) • Rp ${totalStr}`,
-      icon: '/game/assets/naqano-logo-cropped.png',
-      tag: order?.id || 'naqano-qr-order',
-      requireInteraction: true,
-    })
+    if ('serviceWorker' in navigator) {
+      const reg = await navigator.serviceWorker.ready
+      if (reg && reg.showNotification) {
+        await reg.showNotification(title, options)
+        return
+      }
+    }
+  } catch {
+    // Fallback to standard Notification constructor for desktop browsers
+  }
+
+  try {
+    const notif = new Notification(title, options)
     notif.onclick = () => {
       window.focus()
       if (onClick) onClick()

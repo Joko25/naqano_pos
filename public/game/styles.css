@@ -893,54 +893,202 @@ body {
   color: var(--ink-muted);
 }
 
-/* Mobile Responsive */
+/* Mobile Responsive — Compact Zero-Scroll Portrait Layout */
 @media (max-width: 760px) {
+  .app-shell {
+    padding: 8px 10px 12px;
+    gap: 8px;
+  }
+
+  .hud-header {
+    padding: 8px 10px;
+    border-radius: 16px;
+    gap: 6px;
+  }
+  .logo-box {
+    width: 32px;
+    height: 32px;
+    border-radius: 10px;
+    padding: 3px;
+  }
+  .brand-kicker {
+    display: none;
+  }
+  .brand-title {
+    font-size: 14px;
+  }
+  .hud-stats {
+    gap: 5px;
+    width: 100%;
+    justify-content: space-between;
+  }
+  .stat-pill {
+    padding: 4px 8px;
+    min-width: 0;
+    flex: 1;
+    border-radius: 11px;
+  }
+  .stat-label {
+    font-size: 9px;
+  }
+  .stat-value {
+    font-size: 15px;
+  }
+  .icon-btn {
+    width: 36px;
+    height: 36px;
+    font-size: 16px;
+    flex-shrink: 0;
+  }
+
+  .game-stage {
+    gap: 8px;
+  }
+
+  .counter-section {
+    padding: 10px 8px;
+    border-radius: 18px;
+  }
+  .section-bar {
+    margin-bottom: 8px;
+  }
+  .section-title {
+    font-size: 10px;
+  }
+  .level-badge {
+    font-size: 10px;
+    padding: 3px 8px;
+  }
+  .customers-grid {
+    gap: 6px;
+  }
+  .customer-card {
+    padding: 8px 5px;
+    min-height: 126px;
+    border-radius: 14px;
+    gap: 5px;
+  }
+  .customer-avatar {
+    font-size: 26px;
+  }
+  .order-name {
+    font-size: 11px;
+  }
+  .order-ingredients {
+    gap: 3px;
+  }
+  .mini-ing {
+    font-size: 10px;
+    padding: 2px 5px;
+  }
+
+  .host-strip {
+    padding: 7px 10px;
+    gap: 10px;
+    border-radius: 14px;
+  }
+  .host-avatar-wrap,
+  .host-avatar-wrap img {
+    width: 42px;
+    height: 42px;
+  }
+  .host-tag {
+    font-size: 8px;
+    padding: 1px 4px;
+  }
+  .host-bubble {
+    font-size: 12px;
+    line-height: 1.3;
+  }
+
   .station-section {
     grid-template-columns: 1fr;
+    padding: 10px;
+    border-radius: 18px;
+    gap: 10px;
   }
   .cup-panel {
     flex-direction: row;
     justify-content: flex-start;
-    gap: 16px;
+    gap: 12px;
+    padding: 8px 10px;
+    border-radius: 14px;
   }
   .cup-visual {
-    width: 82px;
-    height: 98px;
+    width: 62px;
+    height: 76px;
     flex-shrink: 0;
   }
   .cup-rim {
-    width: 82px;
-    height: 11px;
+    width: 62px;
+    height: 9px;
+    border-width: 2px;
   }
   .cup-body {
-    width: 70px;
-    height: 86px;
+    width: 54px;
+    height: 67px;
+    border-width: 2px;
+    border-radius: 3px 3px 14px 14px;
+  }
+  .cup-logo-mark {
+    font-size: 8px;
+    padding: 2px 5px;
+  }
+  .ice-cube {
+    width: 12px;
+    height: 12px;
   }
   .cup-meta {
     text-align: left;
   }
+  .cup-name {
+    font-size: 13px;
+    margin-bottom: 4px;
+  }
   .cup-tags {
     justify-content: flex-start;
+    min-height: 20px;
   }
+
   .ingredients-grid {
-    grid-template-columns: repeat(3, 1fr);
+    grid-template-columns: repeat(5, 1fr);
+    gap: 6px;
   }
+  .ing-btn {
+    padding: 10px 2px;
+    border-radius: 13px;
+    gap: 4px;
+  }
+  .ing-emoji {
+    font-size: 23px;
+  }
+  .ing-label {
+    font-size: 10px;
+    text-align: center;
+    line-height: 1.1;
+  }
+
+  .action-row {
+    gap: 8px;
+  }
+  .btn-secondary,
+  .btn-primary {
+    padding: 12px 10px;
+    font-size: 14px;
+    border-radius: 14px;
+  }
+
+  .recipe-strip {
+    display: none;
+  }
+
+  .app-footer {
+    font-size: 11px;
+  }
+
   .ing-key,
   .kbd,
   .slot-key {
     display: none;
-  }
-  .customers-grid {
-    gap: 8px;
-  }
-  .customer-card {
-    padding: 10px 8px;
-    min-height: 164px;
-  }
-  .customer-avatar {
-    font-size: 32px;
-  }
-  .order-name {
-    font-size: 12px;
   }
 }
