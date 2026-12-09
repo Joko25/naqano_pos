@@ -1,9 +1,11 @@
 .ss-shell {
-  min-height: 100dvh;
+  height: 100dvh;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
   background: linear-gradient(165deg, #ffffff 0%, #f4fafb 55%, #e7f3f6 100%);
   color: #083344;
   font-family: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
-  padding-bottom: 104px;
+  padding-bottom: 120px;
 }
 
 .ss-header {

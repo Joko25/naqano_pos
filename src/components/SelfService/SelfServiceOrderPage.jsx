@@ -51,10 +51,20 @@ export default function SelfServiceOrderPage() {
   const [paymentMethod, setPaymentMethod] = useState('cash')
   const [submitting, setSubmitting] = useState(false)
 
+  const orderStorageKey = `naqano_ss_active_order_${storeCode}`
+
   const [activeOrder, setActiveOrder] = useState(() => {
     try {
-      const saved = sessionStorage.getItem('naqano_ss_active_order')
-      return saved ? JSON.parse(saved) : null
+      const saved = localStorage.getItem(orderStorageKey)
+      if (!saved) return null
+      const parsed = JSON.parse(saved)
+      // Expire saved order automatically after 12 hours
+      const createdMs = parsed?.created_at ? new Date(parsed.created_at).getTime() : 0
+      if (createdMs && Date.now() - createdMs > 12 * 60 * 60 * 1000) {
+        localStorage.removeItem(orderStorageKey)
+        return null
+      }
+      return parsed
     } catch {
       return null
     }
@@ -95,7 +105,7 @@ export default function SelfServiceOrderPage() {
       const updated = await claimQrisPaid(activeOrder)
       if (updated) {
         setActiveOrder(updated)
-        sessionStorage.setItem('naqano_ss_active_order', JSON.stringify(updated))
+        localStorage.setItem(orderStorageKey, JSON.stringify(updated))
       }
     } catch (err) {
       alert(`Gagal mengirim konfirmasi bayar: ${err.message}`)
@@ -122,7 +132,7 @@ export default function SelfServiceOrderPage() {
         if (prev && latest.status === 'ready' && prev.status !== 'ready') {
           playOrderChime()
         }
-        sessionStorage.setItem('naqano_ss_active_order', JSON.stringify(latest))
+        localStorage.setItem(orderStorageKey, JSON.stringify(latest))
         return latest
       })
     }
@@ -142,7 +152,7 @@ export default function SelfServiceOrderPage() {
           if (prev && row.status === 'ready' && prev.status !== 'ready') {
             playOrderChime()
           }
-          sessionStorage.setItem('naqano_ss_active_order', JSON.stringify(row))
+          localStorage.setItem(orderStorageKey, JSON.stringify(row))
           return row
         })
       }
@@ -247,7 +257,7 @@ export default function SelfServiceOrderPage() {
           notes
         )
         setActiveOrder(updated)
-        sessionStorage.setItem('naqano_ss_active_order', JSON.stringify(updated))
+        localStorage.setItem(orderStorageKey, JSON.stringify(updated))
       } else {
         const res = await createSelfServiceOrder({
           storeCode,
@@ -259,7 +269,7 @@ export default function SelfServiceOrderPage() {
           total: cartTotal,
         })
         setActiveOrder(res.order)
-        sessionStorage.setItem('naqano_ss_active_order', JSON.stringify(res.order))
+        localStorage.setItem(orderStorageKey, JSON.stringify(res.order))
       }
       setCart([])
       setNotes('')
@@ -275,7 +285,7 @@ export default function SelfServiceOrderPage() {
   function startNewOrder() {
     setActiveOrder(null)
     setAddingMore(false)
-    sessionStorage.removeItem('naqano_ss_active_order')
+    localStorage.removeItem(orderStorageKey)
   }
 
   if (loading) {
