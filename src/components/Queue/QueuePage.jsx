@@ -11,7 +11,6 @@ import {
   fetchActiveSelfServiceOrders,
   getStoreCode,
   importSelfServiceOrderToPos,
-  playOrderChime,
   subscribeSelfServiceOrders,
   updateSelfServiceOrderStatus,
 } from '../../utils/selfService'
@@ -20,6 +19,7 @@ import './Queue.css'
 export default function QueuePage({ onNavigate }) {
   const [orders, setOrders] = useState([])
   const [ssOrders, setSsOrders] = useState([])
+  const [busySsId, setBusySsId] = useState(null)
   const [loading, setLoading] = useState(true)
   const [settings, setSettings] = useState({})
   const [showPayment, setShowPayment] = useState(false)
@@ -35,11 +35,7 @@ export default function QueuePage({ onNavigate }) {
       loadSelfService()
     }, 10000)
 
-    const unsub = subscribeSelfServiceOrders(storeCode, (payload) => {
-      if (payload.eventType === 'INSERT') {
-        playOrderChime()
-        toast.info(`Pesanan QR Meja baru masuk: ${payload.new?.order_code || ''}!`)
-      }
+    const unsub = subscribeSelfServiceOrders(storeCode, () => {
       loadSelfService()
     })
 
@@ -55,23 +51,30 @@ export default function QueuePage({ onNavigate }) {
   }
 
   async function handleAcceptSelfService(ssOrder) {
+    if (busySsId) return
+    setBusySsId(ssOrder.id)
     try {
       await importSelfServiceOrderToPos(ssOrder)
       toast.success(`Pesanan ${ssOrder.order_code} masuk ke Antrean POS!`)
-      loadOrders()
-      loadSelfService()
+      await Promise.all([loadOrders(), loadSelfService()])
     } catch (err) {
       toast.error(`Gagal memproses pesanan: ${err.message}`)
+    } finally {
+      setBusySsId(null)
     }
   }
 
   async function handleUpdateSelfService(orderId, status) {
+    if (busySsId) return
+    setBusySsId(orderId)
     try {
       await updateSelfServiceOrderStatus(orderId, status)
       toast.success(`Status QR Order diubah ke: ${SELF_SERVICE_STATUS[status]?.label || status}`)
-      loadSelfService()
+      await loadSelfService()
     } catch (err) {
       toast.error(`Gagal memperbarui status: ${err.message}`)
+    } finally {
+      setBusySsId(null)
     }
   }
 
@@ -83,7 +86,9 @@ export default function QueuePage({ onNavigate }) {
         .toArray()
 
       const ids = all.map(o => o.id)
-      const items = await db.transactionItems.where('transactionId').anyOf(ids).toArray()
+      const items = ids.length > 0
+        ? await db.transactionItems.where('transactionId').anyOf(ids).toArray()
+        : []
 
       const enriched = all.map(o => ({
         ...o,
@@ -265,8 +270,8 @@ function OrderCard({ order, onUpdate, onEdit, onPrint }) {
   return (
     <div className={`order-card ${isWaiting ? 'waiting' : 'processing'}`}>
       <div className="order-card-header">
-        <div className="order-receipt-no">#{order.receiptNo.split('-')[1]}</div>
-        <div className="order-time">{formatDateTime(order.createdAt).split(' ')[3]}</div>
+        <div className="order-receipt-no">#{(order.receiptNo || '').split('-')[1] || order.receiptNo || order.id}</div>
+        <div className="order-time">{formatDateTime(order.createdAt).split(' ')[3] || ''}</div>
       </div>
 
       <div className="order-customer">
@@ -291,7 +296,7 @@ function OrderCard({ order, onUpdate, onEdit, onPrint }) {
             )}
             {item.selectedAddons && item.selectedAddons.length > 0 && (
               <div style={{ fontSize: '11px', color: 'var(--amber)', marginLeft: '24px', marginTop: '2px' }}>
-                {item.selectedAddons.map(a => `+${a.qty} ${a.name}`).join(', ')}
+                {item.selectedAddons.map(a => `+${a.qty || 1} ${a.name}`).join(', ')}
               </div>
             )}
           </div>

@@ -261,7 +261,10 @@ export async function importSelfServiceOrderToPos(ssOrder) {
         qty: item.qty || 1,
         price: item.unitPrice || item.price || 0,
         costPrice: item.costPrice || 0,
-        selectedAddons: item.selectedAddons || [],
+        selectedAddons: (item.selectedAddons || []).map((a) => ({
+          ...a,
+          qty: a.qty || 1,
+        })),
       }))
     )
   }
@@ -271,22 +274,31 @@ export async function importSelfServiceOrderToPos(ssOrder) {
 }
 
 export function subscribeSelfServiceOrders(storeCode, onChange) {
-  const channel = supabase
-    .channel(`ss-orders-${storeCode}`)
-    .on(
-      'postgres_changes',
-      {
-        event: '*',
-        schema: 'public',
-        table: 'self_service_orders',
-        filter: `store_code=eq.${storeCode}`,
-      },
-      (payload) => onChange(payload)
-    )
-    .subscribe()
+  try {
+    const uniqueName = `ss-orders-${storeCode}-${Math.random().toString(36).slice(2, 9)}`
+    const channel = supabase
+      .channel(uniqueName)
+      .on(
+        'postgres_changes',
+        {
+          event: '*',
+          schema: 'public',
+          table: 'self_service_orders',
+          filter: `store_code=eq.${storeCode}`,
+        },
+        (payload) => onChange(payload)
+      )
+      .subscribe()
 
-  return () => {
-    supabase.removeChannel(channel)
+    return () => {
+      try {
+        supabase.removeChannel(channel)
+      } catch {
+        // ignore
+      }
+    }
+  } catch {
+    return () => {}
   }
 }
 
