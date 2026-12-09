@@ -1,0 +1,313 @@
+import { db, getAllSettings } from '../db'
+import { supabase } from '../lib/supabase'
+
+export const SELF_SERVICE_STATUS = {
+  pending: { label: 'Menunggu Konfirmasi', color: '#f59e0b', step: 1 },
+  preparing: { label: 'Sedang Diseduh ☕', color: '#0097b2', step: 2 },
+  ready: { label: 'Siap Diambil! ✨', color: '#10b981', step: 3 },
+  completed: { label: 'Selesai', color: '#64748b', step: 4 },
+  canceled: { label: 'Dibatalkan', color: '#ef4444', step: 0 },
+}
+
+export function getStoreCode() {
+  const params = new URLSearchParams(window.location.search)
+  const fromUrl = params.get('store')
+  if (fromUrl) return fromUrl.trim().toLowerCase()
+
+  try {
+    const lic = JSON.parse(localStorage.getItem('bestari_license') || '{}')
+    if (lic.key) {
+      return lic.key.toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 16) || 'naqano'
+    }
+  } catch {
+    // ignore
+  }
+  return 'naqano'
+}
+
+export function generateOrderCode() {
+  const rand = Math.floor(1000 + Math.random() * 9000)
+  return `NQ-${rand}`
+}
+
+/**
+ * Push active local Dexie menu + shop info to Supabase `public_menus`
+ */
+export async function syncMenuToCloud() {
+  const storeCode = getStoreCode()
+  const [settings, categories, products, addons] = await Promise.all([
+    getAllSettings(),
+    db.categories.toArray(),
+    db.products.toArray(),
+    db.addons.toArray(),
+  ])
+
+  const activeProducts = products.filter((p) => p.isActive !== 0)
+  const activeAddons = addons.filter((a) => a.isActive !== 0)
+
+  const payload = {
+    store_code: storeCode,
+    shop_name: settings.shopName || 'NAQANO Coffee',
+    shop_address: settings.shopAddress || '',
+    shop_logo: settings.shopLogo || '',
+    qris_number: settings.qrisNumber || '',
+    categories,
+    products: activeProducts,
+    addons: activeAddons,
+    updated_at: new Date().toISOString(),
+  }
+
+  const { error } = await supabase
+    .from('public_menus')
+    .upsert(payload, { onConflict: 'store_code' })
+
+  if (error) {
+    throw new Error(error.message)
+  }
+
+  return { storeCode, count: activeProducts.length }
+}
+
+/**
+ * Fetch menu for Customer Self-Service page (/order)
+ * Tries Supabase first, falls back to local Dexie DB if testing on same device.
+ */
+export async function fetchPublicMenu(storeCode = getStoreCode()) {
+  try {
+    const { data, error } = await supabase
+      .from('public_menus')
+      .select('*')
+      .eq('store_code', storeCode)
+      .maybeSingle()
+
+    if (!error && data && Array.isArray(data.products) && data.products.length > 0) {
+      return {
+        source: 'cloud',
+        storeCode: data.store_code,
+        shopName: data.shop_name || 'NAQANO Coffee',
+        shopAddress: data.shop_address || '',
+        shopLogo: data.shop_logo || '',
+        qrisNumber: data.qris_number || '',
+        categories: data.categories || [],
+        products: data.products || [],
+        addons: data.addons || [],
+      }
+    }
+  } catch {
+    // Fallback to local Dexie below
+  }
+
+  const [settings, categories, products, addons] = await Promise.all([
+    getAllSettings(),
+    db.categories.toArray(),
+    db.products.toArray(),
+    db.addons.toArray(),
+  ])
+
+  return {
+    source: 'local',
+    storeCode,
+    shopName: settings.shopName || 'NAQANO Coffee',
+    shopAddress: settings.shopAddress || '',
+    shopLogo: settings.shopLogo || '',
+    qrisNumber: settings.qrisNumber || '',
+    categories,
+    products: products.filter((p) => p.isActive !== 0),
+    addons: addons.filter((a) => a.isActive !== 0),
+  }
+}
+
+/**
+ * Submit customer self-service order to Supabase (with local Dexie fallback)
+ */
+export async function createSelfServiceOrder({
+  storeCode,
+  tableNo,
+  customerName,
+  notes,
+  paymentMethod,
+  items,
+  total,
+}) {
+  const orderCode = generateOrderCode()
+  const payload = {
+    store_code: storeCode || getStoreCode(),
+    order_code: orderCode,
+    table_no: tableNo || 'Takeaway',
+    customer_name: customerName?.trim() || 'Tamu',
+    notes: notes?.trim() || '',
+    payment_method: paymentMethod || 'cash',
+    items,
+    total,
+    status: 'pending',
+  }
+
+  try {
+    const { data, error } = await supabase
+      .from('self_service_orders')
+      .insert(payload)
+      .select()
+      .single()
+
+    if (!error && data) {
+      return { source: 'cloud', order: data }
+    }
+  } catch {
+    // Fallback to local Dexie transaction
+  }
+
+  // Fallback: save directly to local Dexie queue so local testing works immediately
+  const receiptNo = `${orderCode}-${Date.now().toString().slice(-4)}`
+  const txId = await db.transactions.add({
+    receiptNo,
+    createdAt: new Date().toISOString(),
+    orderType: tableNo && tableNo !== 'Takeaway' ? 'dine_in' : 'takeaway',
+    platform: 'direct',
+    paymentMethod: paymentMethod || 'cash',
+    status: 'waiting_payment',
+    customerName: `${payload.customer_name} (Meja ${payload.table_no})`,
+    notes: payload.notes,
+    subtotal: total,
+    tax: 0,
+    discount: 0,
+    total,
+    paidAmount: 0,
+    changeAmount: 0,
+  })
+
+  if (items.length > 0) {
+    await db.transactionItems.bulkAdd(
+      items.map((item) => ({
+        transactionId: txId,
+        productId: item.productId,
+        name: item.name,
+        emoji: item.emoji || '☕',
+        temp: item.temp || 'Ice',
+        qty: item.qty,
+        price: item.unitPrice,
+        costPrice: item.costPrice || 0,
+        selectedAddons: item.selectedAddons || [],
+      }))
+    )
+  }
+
+  return {
+    source: 'local',
+    order: {
+      id: String(txId),
+      ...payload,
+      created_at: new Date().toISOString(),
+    },
+  }
+}
+
+export async function fetchActiveSelfServiceOrders(storeCode = getStoreCode()) {
+  try {
+    const { data, error } = await supabase
+      .from('self_service_orders')
+      .select('*')
+      .eq('store_code', storeCode)
+      .in('status', ['pending', 'preparing', 'ready'])
+      .order('created_at', { ascending: false })
+
+    if (error) return []
+    return data || []
+  } catch {
+    return []
+  }
+}
+
+export async function updateSelfServiceOrderStatus(orderId, status) {
+  const { error } = await supabase
+    .from('self_service_orders')
+    .update({ status })
+    .eq('id', orderId)
+
+  if (error) throw new Error(error.message)
+}
+
+/**
+ * Import a cloud Self-Service order into local Dexie POS queue/transactions
+ * so Kasir can process payment, print receipt, and record it in Reports.
+ */
+export async function importSelfServiceOrderToPos(ssOrder) {
+  const receiptNo = `${ssOrder.order_code}-${Date.now().toString().slice(-4)}`
+  const txId = await db.transactions.add({
+    receiptNo,
+    createdAt: ssOrder.created_at || new Date().toISOString(),
+    orderType: ssOrder.table_no && ssOrder.table_no !== 'Takeaway' ? 'dine_in' : 'takeaway',
+    platform: 'direct',
+    paymentMethod: ssOrder.payment_method || 'cash',
+    status: 'waiting_payment',
+    customerName: `${ssOrder.customer_name} • Meja ${ssOrder.table_no}`,
+    notes: ssOrder.notes || '',
+    subtotal: Number(ssOrder.total || 0),
+    tax: 0,
+    discount: 0,
+    total: Number(ssOrder.total || 0),
+    paidAmount: 0,
+    changeAmount: 0,
+  })
+
+  const items = Array.isArray(ssOrder.items) ? ssOrder.items : []
+  if (items.length > 0) {
+    await db.transactionItems.bulkAdd(
+      items.map((item) => ({
+        transactionId: txId,
+        productId: item.productId || 0,
+        name: item.name,
+        emoji: item.emoji || '☕',
+        temp: item.temp || 'Ice',
+        qty: item.qty || 1,
+        price: item.unitPrice || item.price || 0,
+        costPrice: item.costPrice || 0,
+        selectedAddons: item.selectedAddons || [],
+      }))
+    )
+  }
+
+  await updateSelfServiceOrderStatus(ssOrder.id, 'preparing')
+  return txId
+}
+
+export function subscribeSelfServiceOrders(storeCode, onChange) {
+  const channel = supabase
+    .channel(`ss-orders-${storeCode}`)
+    .on(
+      'postgres_changes',
+      {
+        event: '*',
+        schema: 'public',
+        table: 'self_service_orders',
+        filter: `store_code=eq.${storeCode}`,
+      },
+      (payload) => onChange(payload)
+    )
+    .subscribe()
+
+  return () => {
+    supabase.removeChannel(channel)
+  }
+}
+
+export function playOrderChime() {
+  try {
+    const AudioCtx = window.AudioContext || window.webkitAudioContext
+    if (!AudioCtx) return
+    const ctx = new AudioCtx()
+    ;[660, 880].forEach((freq, i) => {
+      const osc = ctx.createOscillator()
+      const gain = ctx.createGain()
+      osc.type = 'triangle'
+      osc.frequency.setValueAtTime(freq, ctx.currentTime + i * 0.12)
+      gain.gain.setValueAtTime(0.18, ctx.currentTime + i * 0.12)
+      gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + i * 0.12 + 0.22)
+      osc.connect(gain)
+      gain.connect(ctx.destination)
+      osc.start(ctx.currentTime + i * 0.12)
+      osc.stop(ctx.currentTime + i * 0.12 + 0.22)
+    })
+  } catch {
+    // ignore
+  }
+}

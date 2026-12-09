@@ -2,25 +2,78 @@ import { useState, useEffect } from 'react'
 import { db, getAllSettings } from '../../db'
 import { formatRp, formatDateTime, ORDER_STATUS_LABELS, PAYMENT_LABELS, ORDER_TYPE_LABELS, PLATFORM_LABELS } from '../../utils/format'
 import { executePrintReceipt } from '../../utils/print'
-import { Clock, CheckCircle2, Loader2, Coffee, CreditCard, User, Edit2, Printer, Banknote, XCircle } from 'lucide-react'
+import { Clock, CheckCircle2, Loader2, Coffee, CreditCard, User, Edit2, Printer, Banknote, XCircle, Smartphone } from 'lucide-react'
 import { useCartStore } from '../../store/cartStore'
 import { toast } from '../ui'
 import PaymentModal from '../Payment/PaymentModal'
+import {
+  SELF_SERVICE_STATUS,
+  fetchActiveSelfServiceOrders,
+  getStoreCode,
+  importSelfServiceOrderToPos,
+  playOrderChime,
+  subscribeSelfServiceOrders,
+  updateSelfServiceOrderStatus,
+} from '../../utils/selfService'
 import './Queue.css'
 
 export default function QueuePage({ onNavigate }) {
   const [orders, setOrders] = useState([])
+  const [ssOrders, setSsOrders] = useState([])
   const [loading, setLoading] = useState(true)
   const [settings, setSettings] = useState({})
   const [showPayment, setShowPayment] = useState(false)
   const { loadTransaction, clearCart, getTotal, customerName } = useCartStore()
+  const storeCode = getStoreCode()
 
   useEffect(() => {
     loadOrders()
+    loadSelfService()
     getAllSettings().then(setSettings)
-    const timer = setInterval(loadOrders, 10000)
-    return () => clearInterval(timer)
-  }, [])
+    const timer = setInterval(() => {
+      loadOrders()
+      loadSelfService()
+    }, 10000)
+
+    const unsub = subscribeSelfServiceOrders(storeCode, (payload) => {
+      if (payload.eventType === 'INSERT') {
+        playOrderChime()
+        toast.info(`Pesanan QR Meja baru masuk: ${payload.new?.order_code || ''}!`)
+      }
+      loadSelfService()
+    })
+
+    return () => {
+      clearInterval(timer)
+      unsub()
+    }
+  }, [storeCode])
+
+  async function loadSelfService() {
+    const list = await fetchActiveSelfServiceOrders(storeCode)
+    setSsOrders(list)
+  }
+
+  async function handleAcceptSelfService(ssOrder) {
+    try {
+      await importSelfServiceOrderToPos(ssOrder)
+      toast.success(`Pesanan ${ssOrder.order_code} masuk ke Antrean POS!`)
+      loadOrders()
+      loadSelfService()
+    } catch (err) {
+      toast.error(`Gagal memproses pesanan: ${err.message}`)
+    }
+  }
+
+  async function handleUpdateSelfService(orderId, status) {
+    try {
+      await updateSelfServiceOrderStatus(orderId, status)
+      toast.success(`Status QR Order diubah ke: ${SELF_SERVICE_STATUS[status]?.label || status}`)
+      loadSelfService()
+    } catch (err) {
+      toast.error(`Gagal memperbarui status: ${err.message}`)
+    }
+  }
 
   async function loadOrders() {
     try {
@@ -97,6 +150,12 @@ export default function QueuePage({ onNavigate }) {
       <div className="queue-header">
         <h2 className="page-title"><Clock size={24} className="text-tosca" /> Antrean Pesanan</h2>
         <div className="queue-stats">
+          {ssOrders.length > 0 && (
+            <div className="stat-badge tosca cursor-pointer" onClick={() => document.getElementById('section-selfservice')?.scrollIntoView({ behavior: 'smooth', block: 'start' })}>
+              <Smartphone size={14} />
+              <span>{ssOrders.length} QR Self-Service</span>
+            </div>
+          )}
           <div className="stat-badge amber cursor-pointer" onClick={() => document.getElementById('section-cashier')?.scrollIntoView({ behavior: 'smooth', block: 'start' })}>
             <CreditCard size={14} />
             <span>{waiting.length} Menunggu Bayar</span>
@@ -107,6 +166,55 @@ export default function QueuePage({ onNavigate }) {
           </div>
         </div>
       </div>
+
+      {ssOrders.length > 0 && (
+        <div className="queue-section" id="section-selfservice" style={{ marginBottom: 18 }}>
+          <h3 className="section-title"><Smartphone size={18} /> Pesanan Self-Service (QR Meja)</h3>
+          <div className="order-list">
+            {ssOrders.map(order => {
+              const st = SELF_SERVICE_STATUS[order.status] || SELF_SERVICE_STATUS.pending
+              return (
+                <div key={order.id} className="order-card waiting" style={{ borderLeft: `4px solid ${st.color}` }}>
+                  <div className="order-card-header">
+                    <div className="order-receipt-no">{order.order_code} • Meja {order.table_no}</div>
+                    <span style={{ fontSize: 12, fontWeight: 700, color: st.color }}>{st.label}</span>
+                  </div>
+                  <div className="order-meta" style={{ display: 'flex', justifyContent: 'space-between', fontSize: 13, marginBottom: 8 }}>
+                    <span>👤 {order.customer_name} ({order.payment_method === 'qris' ? 'QRIS' : 'Kasir'})</span>
+                    <strong>{formatRp(order.total)}</strong>
+                  </div>
+                  <div className="order-items-list" style={{ fontSize: 13, marginBottom: 10 }}>
+                    {(order.items || []).map((it, idx) => (
+                      <div key={idx}>• {it.qty}x {it.name} {it.temp && it.temp !== 'None' ? `(${it.temp})` : ''}</div>
+                    ))}
+                    {order.notes && <div style={{ color: '#b45309', marginTop: 4 }}>Catatan: {order.notes}</div>}
+                  </div>
+                  <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                    {order.status === 'pending' && (
+                      <button className="btn btn-primary" style={{ fontSize: 12, padding: '7px 12px' }} onClick={() => handleAcceptSelfService(order)}>
+                        ✓ Terima ke POS
+                      </button>
+                    )}
+                    {order.status === 'preparing' && (
+                      <button className="btn btn-primary" style={{ fontSize: 12, padding: '7px 12px' }} onClick={() => handleUpdateSelfService(order.id, 'ready')}>
+                        ✨ Siap Diambil
+                      </button>
+                    )}
+                    {order.status === 'ready' && (
+                      <button className="btn btn-outline" style={{ fontSize: 12, padding: '7px 12px' }} onClick={() => handleUpdateSelfService(order.id, 'completed')}>
+                        Selesai
+                      </button>
+                    )}
+                    <button className="btn btn-outline" style={{ fontSize: 12, padding: '7px 12px', color: '#ef4444' }} onClick={() => handleUpdateSelfService(order.id, 'canceled')}>
+                      Tolak
+                    </button>
+                  </div>
+                </div>
+              )
+            })}
+          </div>
+        </div>
+      )}
 
       <div className="queue-grid">
         <div className="queue-section" id="section-barista">

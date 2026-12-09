@@ -17,6 +17,8 @@ import Inventory from './components/Inventory/Inventory'
 import QueuePage from './components/Queue/QueuePage'
 import Reports from './components/Reports/Reports'
 import SettingsPage from './components/Settings/Settings'
+import SelfServiceOrderPage from './components/SelfService/SelfServiceOrderPage'
+import BaristaGamePage from './components/Game/BaristaGamePage'
 import { Toast, toast } from './components/ui'
 import { db, getAllSettings } from './db'
 import { useCartStore } from './store/cartStore'
@@ -36,6 +38,13 @@ const NAV_ITEMS = [
 ]
 
 export default function App() {
+  const pathname = window.location.pathname.replace(/\/+$/, '') || '/'
+  if (pathname === '/order') return <SelfServiceOrderPage />
+  if (pathname === '/game') return <BaristaGamePage />
+  return <POSApp />
+}
+
+function POSApp() {
   const [page, setPage] = useState('pos')
   const [shopName, setShopName] = useState('Bestari POS')
   const [shopLogo, setShopLogo] = useState(null)

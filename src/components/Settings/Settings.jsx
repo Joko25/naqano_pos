@@ -8,6 +8,7 @@ import { getAllSettings, setSetting, exportDatabase, importDatabase } from '../.
 import { toast } from '../ui'
 import { connectBluetoothPrinter, disconnectBluetoothPrinter, getConnectedBluetoothDevice } from '../../utils/print'
 import { uploadBackupToCloud, restoreFromCloud } from '../../utils/cloudBackup'
+import SelfServiceSettingsCard from '../SelfService/SelfServiceSettingsCard'
 import './Settings.css'
 
 const FIELDS = [
@@ -552,6 +553,8 @@ export default function Settings({ onLogoChange }) {
               </div>
             </>
           )}
+
+          <SelfServiceSettingsCard />
         </div>
       </div>
     </div>

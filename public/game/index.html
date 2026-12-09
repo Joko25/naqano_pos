@@ -1,0 +1,239 @@
+<!DOCTYPE html>
+<html lang="id">
+  <head>
+    <meta charset="UTF-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no"
+    />
+    <title>NAQANO Barista Rush — mbakRista Edition</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@500;600;700;800&family=JetBrains+Mono:wght@600;700&display=swap"
+      rel="stylesheet"
+    />
+    <link rel="stylesheet" href="styles.css" />
+  </head>
+  <body>
+    <!-- Subtle Monstera Background Decorations -->
+    <div class="bg-decor bg-decor-1" aria-hidden="true"></div>
+    <div class="bg-decor bg-decor-2" aria-hidden="true"></div>
+
+    <div class="app-shell">
+      <!-- Top HUD Header -->
+      <header class="hud-header">
+        <div class="brand-group">
+          <div class="logo-box">
+            <img src="assets/naqano-logo-cropped.png" alt="NAQANO Coffee" />
+          </div>
+          <div>
+            <div class="brand-kicker">MINI GAME</div>
+            <h1 class="brand-title">NAQANO Barista Rush</h1>
+          </div>
+        </div>
+
+        <div class="hud-stats">
+          <div class="stat-pill">
+            <span class="stat-label">SKOR</span>
+            <span class="stat-value" id="scoreValue">0</span>
+          </div>
+          <div class="stat-pill stat-combo" id="comboPill">
+            <span class="stat-label">COMBO</span>
+            <span class="stat-value" id="comboValue">x1</span>
+          </div>
+          <div class="stat-pill stat-timer" id="timerPill">
+            <span class="stat-label">WAKTU</span>
+            <span class="stat-value" id="timerValue">60s</span>
+          </div>
+          <button
+            class="icon-btn"
+            id="muteBtn"
+            title="Suara On/Off"
+            aria-label="Toggle suara"
+          >
+            🔊
+          </button>
+        </div>
+      </header>
+
+      <!-- Main Game Stage -->
+      <main class="game-stage">
+        <!-- Customer Counter Row (3 Slots) -->
+        <section class="counter-section" aria-label="Antrean Pelanggan">
+          <div class="section-bar">
+            <span class="section-title">MEJA PESANAN • TAP PELANGGAN UNTUK SAJIKAN</span>
+            <span class="level-badge" id="levelBadge">SHIFT 1 • SANTAI</span>
+          </div>
+
+          <div class="customers-grid" id="customersGrid">
+            <!-- 3 slots rendered dynamically by game.js -->
+          </div>
+        </section>
+
+        <!-- mbakRista Coach & Live Reaction Bar -->
+        <section class="host-strip">
+          <div class="host-avatar-wrap">
+            <img
+              id="hostAvatar"
+              src="assets/barista-explain.jpg"
+              alt="mbakRista NAQANO"
+            />
+            <span class="host-tag">mbakRista</span>
+          </div>
+          <div class="host-bubble" id="hostSpeech">
+            Halo! Pilih bahan sesuai pesanan pelanggan, lalu tap <strong>Sajikan</strong> atau tap langsung pelanggannya ya! ☕
+          </div>
+        </section>
+
+        <!-- Barista Crafting Station -->
+        <section class="station-section">
+          <!-- Left: Live Cup Visualizer -->
+          <div class="cup-panel">
+            <div class="cup-visual" id="cupVisual">
+              <div class="cup-rim"></div>
+              <div class="cup-body">
+                <div class="cup-layers" id="cupLayers"></div>
+                <div class="cup-ice-wrap" id="cupIceWrap"></div>
+                <div class="cup-logo-mark">NAQANO</div>
+              </div>
+            </div>
+            <div class="cup-meta">
+              <div class="cup-name" id="cupName">Cangkir Kosong</div>
+              <div class="cup-tags" id="cupTags">
+                <span class="empty-hint">Pilih bahan di sebelah →</span>
+              </div>
+            </div>
+          </div>
+
+          <!-- Right: Ingredients & Actions -->
+          <div class="controls-panel">
+            <div class="ingredients-grid" id="ingredientsGrid">
+              <button class="ing-btn" data-ing="espresso">
+                <span class="ing-emoji">☕</span>
+                <span class="ing-label">Espresso</span>
+                <span class="ing-key">Q</span>
+              </button>
+              <button class="ing-btn" data-ing="milk">
+                <span class="ing-emoji">🥛</span>
+                <span class="ing-label">Susu</span>
+                <span class="ing-key">W</span>
+              </button>
+              <button class="ing-btn" data-ing="ice">
+                <span class="ing-emoji">🧊</span>
+                <span class="ing-label">Es Batu</span>
+                <span class="ing-key">E</span>
+              </button>
+              <button class="ing-btn" data-ing="matcha">
+                <span class="ing-emoji">🍵</span>
+                <span class="ing-label">Matcha</span>
+                <span class="ing-key">A</span>
+              </button>
+              <button class="ing-btn" data-ing="aren">
+                <span class="ing-emoji">🍯</span>
+                <span class="ing-label">Gula Aren</span>
+                <span class="ing-key">S</span>
+              </button>
+            </div>
+
+            <div class="action-row">
+              <button class="btn-secondary" id="clearBtn">
+                🗑️ Reset <span class="kbd">C</span>
+              </button>
+              <button class="btn-primary" id="serveBtn">
+                ✨ Sajikan! <span class="kbd">Space</span>
+              </button>
+            </div>
+          </div>
+        </section>
+
+        <!-- Quick Recipe Cheat Sheet -->
+        <section class="recipe-strip" aria-label="Daftar Resep">
+          <div class="recipe-strip-title">BUKU RESEP NAQANO:</div>
+          <div class="recipe-chips" id="recipeChips"></div>
+        </section>
+      </main>
+
+      <footer class="app-footer">
+        <span>@naqano_coffee • Open Daily 12:00 – 21:00</span>
+        <span>Skor Tertinggi: <strong id="bestScoreFooter">0</strong></span>
+      </footer>
+    </div>
+
+    <!-- Floating Score Popups Container -->
+    <div class="fx-layer" id="fxLayer" aria-hidden="true"></div>
+
+    <!-- Start / Game Over Overlay -->
+    <div class="modal-backdrop" id="overlayModal">
+      <div class="modal-card" id="startCard">
+        <div class="modal-avatar">
+          <img src="assets/barista-coffee.jpg" alt="mbakRista NAQANO" />
+        </div>
+        <div class="modal-badge">NAQANO MINI GAME • OPEN DAILY</div>
+        <h2 class="modal-title">NAQANO Barista Rush! ☕</h2>
+        <p class="modal-desc">
+          Bantu <strong>mbakRista</strong> meracik pesanan kopi & matcha pelanggan
+          secepat mungkin dalam <strong>60 detik</strong>. Jaga <em>combo streak</em>
+          biar poin makin ngebut!
+        </p>
+
+        <div class="how-to-grid">
+          <div class="how-step">
+            <span class="how-num">1</span>
+            <span>Lihat bahan pesanan pelanggan</span>
+          </div>
+          <div class="how-step">
+            <span class="how-num">2</span>
+            <span>Tap bahan (maks. 3 bahan)</span>
+          </div>
+          <div class="how-step">
+            <span class="how-num">3</span>
+            <span>Tap <strong>Sajikan</strong> / pelanggan</span>
+          </div>
+        </div>
+
+        <button class="btn-start" id="startBtn">Mulai Shift Sekarang! 🚀</button>
+        <div class="modal-best">
+          Rekor Terbaikmu: <strong id="startBestScore">0</strong> poin
+        </div>
+      </div>
+
+      <div class="modal-card hidden" id="gameOverCard">
+        <div class="modal-avatar">
+          <img src="assets/barista-sipping.jpg" alt="mbakRista NAQANO" />
+        </div>
+        <div class="modal-badge" id="rankBadge">HEAD BARISTA NAQANO</div>
+        <h2 class="modal-title">Shift Selesai! 🎉</h2>
+        <p class="modal-desc" id="gameOverMsg">
+          Keren banget! Pelanggan NAQANO pulang dengan senyum lebar!
+        </p>
+
+        <div class="summary-grid">
+          <div class="summary-box">
+            <span class="summary-label">TOTAL SKOR</span>
+            <span class="summary-val" id="finalScore">0</span>
+          </div>
+          <div class="summary-box">
+            <span class="summary-label">GELAS DISAJIKAN</span>
+            <span class="summary-val" id="finalCups">0</span>
+          </div>
+          <div class="summary-box">
+            <span class="summary-label">COMBO TERBAIK</span>
+            <span class="summary-val" id="finalCombo">x1</span>
+          </div>
+          <div class="summary-box highlight">
+            <span class="summary-label">REKOR TERBAIK</span>
+            <span class="summary-val" id="finalBest">0</span>
+          </div>
+        </div>
+
+        <button class="btn-start" id="restartBtn">Main Lagi! ☕</button>
+        <div class="modal-best">
+          Suka ngopi beneran? Mampir ke <strong>@naqano_coffee</strong>!
+        </div>
+      </div>
+    </div>
+
+    <script type="module" src="game.js"></script>
+  </body>
+</html>
