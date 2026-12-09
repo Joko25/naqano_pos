@@ -13,8 +13,10 @@ import {
 import { formatRp } from '../../utils/format'
 import {
   SELF_SERVICE_STATUS,
+  appendItemsToSelfServiceOrder,
   createSelfServiceOrder,
   fetchPublicMenu,
+  fetchSelfServiceOrderById,
   getStoreCode,
   playOrderChime,
   subscribeSelfServiceOrders,
@@ -52,6 +54,7 @@ export default function SelfServiceOrderPage() {
     }
   })
 
+  const [addingMore, setAddingMore] = useState(false)
   const [gameOpen, setGameOpen] = useState(false)
 
   useEffect(() => {
@@ -61,21 +64,49 @@ export default function SelfServiceOrderPage() {
     })
   }, [storeCode])
 
-  // Real-time status updates for customer's active order
+  // Real-time + 5s polling fallback for customer's active order progress
   useEffect(() => {
     if (!activeOrder?.id) return
+
+    const syncLatest = async () => {
+      const latest = await fetchSelfServiceOrderById(activeOrder.id)
+      if (!latest) return
+      setActiveOrder((prev) => {
+        if (prev && latest.status === 'ready' && prev.status !== 'ready') {
+          playOrderChime()
+        }
+        sessionStorage.setItem('naqano_ss_active_order', JSON.stringify(latest))
+        return latest
+      })
+    }
+
+    syncLatest()
+    const poll = setInterval(syncLatest, 5000)
+
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') syncLatest()
+    }
+    document.addEventListener('visibilitychange', onVisible)
+
     const unsub = subscribeSelfServiceOrders(storeCode, (payload) => {
       const row = payload.new
       if (row && row.id === activeOrder.id) {
-        if (row.status === 'ready' && activeOrder.status !== 'ready') {
-          playOrderChime()
-        }
-        setActiveOrder(row)
-        sessionStorage.setItem('naqano_ss_active_order', JSON.stringify(row))
+        setActiveOrder((prev) => {
+          if (prev && row.status === 'ready' && prev.status !== 'ready') {
+            playOrderChime()
+          }
+          sessionStorage.setItem('naqano_ss_active_order', JSON.stringify(row))
+          return row
+        })
       }
     })
-    return unsub
-  }, [activeOrder?.id, activeOrder?.status, storeCode])
+
+    return () => {
+      clearInterval(poll)
+      document.removeEventListener('visibilitychange', onVisible)
+      unsub()
+    }
+  }, [activeOrder?.id, storeCode])
 
   const categories = useMemo(() => {
     if (!menu) return ['Semua']
@@ -155,18 +186,37 @@ export default function SelfServiceOrderPage() {
     if (cart.length === 0) return
     setSubmitting(true)
     try {
-      const res = await createSelfServiceOrder({
-        storeCode,
-        tableNo,
-        customerName: customerName || 'Tamu',
-        notes,
-        paymentMethod,
-        items: cart,
-        total: cartTotal,
-      })
-      setActiveOrder(res.order)
-      sessionStorage.setItem('naqano_ss_active_order', JSON.stringify(res.order))
+      const canAppend =
+        addingMore &&
+        activeOrder &&
+        activeOrder.status !== 'completed' &&
+        activeOrder.status !== 'canceled'
+
+      if (canAppend) {
+        const updated = await appendItemsToSelfServiceOrder(
+          activeOrder,
+          cart,
+          cartTotal,
+          notes
+        )
+        setActiveOrder(updated)
+        sessionStorage.setItem('naqano_ss_active_order', JSON.stringify(updated))
+      } else {
+        const res = await createSelfServiceOrder({
+          storeCode,
+          tableNo,
+          customerName: customerName || activeOrder?.customer_name || 'Tamu',
+          notes,
+          paymentMethod,
+          items: cart,
+          total: cartTotal,
+        })
+        setActiveOrder(res.order)
+        sessionStorage.setItem('naqano_ss_active_order', JSON.stringify(res.order))
+      }
       setCart([])
+      setNotes('')
+      setAddingMore(false)
       setCheckoutOpen(false)
     } catch (err) {
       alert(`Gagal mengirim pesanan: ${err.message}`)
@@ -177,6 +227,7 @@ export default function SelfServiceOrderPage() {
 
   function startNewOrder() {
     setActiveOrder(null)
+    setAddingMore(false)
     sessionStorage.removeItem('naqano_ss_active_order')
   }
 
@@ -216,7 +267,7 @@ export default function SelfServiceOrderPage() {
       </header>
 
       <main className="ss-main">
-        {activeOrder ? (
+        {activeOrder && !addingMore ? (
           <div className="ss-tracker">
             <CheckCircle2 size={46} color="#10b981" />
             <div style={{ fontSize: 13, fontWeight: 700, color: '#64748b' }}>
@@ -251,12 +302,89 @@ export default function SelfServiceOrderPage() {
                 })}
               </div>
             )}
+
+            {/* Order Items Summary */}
+            {Array.isArray(activeOrder.items) && activeOrder.items.length > 0 && (
+              <div
+                style={{
+                  width: '100%',
+                  background: '#f8fafc',
+                  border: '1px solid #e2e8f0',
+                  borderRadius: 14,
+                  padding: '10px 14px',
+                  textAlign: 'left',
+                  fontSize: 13,
+                }}
+              >
+                <div style={{ fontWeight: 800, marginBottom: 6, color: '#083344' }}>
+                  Ringkasan Pesanan ({activeOrder.items.reduce((s, i) => s + (i.qty || 1), 0)} item)
+                </div>
+                {activeOrder.items.map((it, idx) => (
+                  <div
+                    key={idx}
+                    style={{
+                      display: 'flex',
+                      justifyContent: 'space-between',
+                      padding: '3px 0',
+                      color: '#334155',
+                    }}
+                  >
+                    <span>
+                      {it.qty}x {it.name} {it.temp && it.temp !== 'None' ? `(${it.temp})` : ''}
+                    </span>
+                    <strong>{formatRp((it.unitPrice || it.price || 0) * (it.qty || 1))}</strong>
+                  </div>
+                ))}
+              </div>
+            )}
+
             <p style={{ fontSize: 13, color: '#475569', maxWidth: 400, lineHeight: 1.5 }}>
               Terima kasih <strong>{activeOrder.customer_name}</strong>! Total pesananmu{' '}
               <strong>{formatRp(activeOrder.total)}</strong> (
               {activeOrder.payment_method === 'qris' ? 'QRIS' : 'Bayar di Kasir'}).
               Tunjukkan kode <strong>{activeOrder.order_code}</strong> ke kasir ya!
             </p>
+
+            <div style={{ display: 'flex', gap: 10, width: '100%', flexWrap: 'wrap' }}>
+              {activeOrder.status !== 'completed' && activeOrder.status !== 'canceled' && (
+                <button
+                  onClick={() => {
+                    setCustomerName(activeOrder.customer_name || '')
+                    setTableNo(activeOrder.table_no || initialTable)
+                    setAddingMore(true)
+                  }}
+                  style={{
+                    flex: 1,
+                    border: '2px solid #0097b2',
+                    background: 'rgba(0, 151, 178, 0.08)',
+                    color: '#0097b2',
+                    borderRadius: 14,
+                    padding: '12px 14px',
+                    fontSize: 14,
+                    fontWeight: 800,
+                    cursor: 'pointer',
+                  }}
+                >
+                  ➕ Tambah Pesanan
+                </button>
+              )}
+              <button
+                onClick={startNewOrder}
+                style={{
+                  flex: 1,
+                  border: '1.5px solid #cbd5e1',
+                  background: '#fff',
+                  color: '#083344',
+                  borderRadius: 14,
+                  padding: '12px 14px',
+                  fontSize: 13,
+                  fontWeight: 700,
+                  cursor: 'pointer',
+                }}
+              >
+                Pesanan Baru
+              </button>
+            </div>
 
             <div className="ss-game-promo">
               <div style={{ fontSize: 15, fontWeight: 800, color: '#083344', display: 'flex', alignItems: 'center', gap: 6 }}>
@@ -270,25 +398,43 @@ export default function SelfServiceOrderPage() {
                 🎮 Main NAQANO Barista Rush Sekarang!
               </button>
             </div>
-
-            <button
-              onClick={startNewOrder}
-              style={{
-                border: '1.5px solid #cbd5e1',
-                background: '#fff',
-                color: '#083344',
-                borderRadius: 12,
-                padding: '10px 18px',
-                fontSize: 13,
-                fontWeight: 700,
-                cursor: 'pointer',
-              }}
-            >
-              + Buat Pesanan Lagi
-            </button>
           </div>
         ) : (
           <>
+            {addingMore && activeOrder && (
+              <div
+                style={{
+                  background: 'rgba(0, 151, 178, 0.1)',
+                  border: '1.5px solid #0097b2',
+                  borderRadius: 14,
+                  padding: '10px 14px',
+                  marginBottom: 12,
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  gap: 10,
+                  fontSize: 13,
+                  fontWeight: 700,
+                }}
+              >
+                <span>➕ Menambah ke pesanan <strong>{activeOrder.order_code}</strong></span>
+                <button
+                  onClick={() => setAddingMore(false)}
+                  style={{
+                    border: 'none',
+                    background: '#0097b2',
+                    color: '#fff',
+                    borderRadius: 999,
+                    padding: '5px 12px',
+                    fontSize: 12,
+                    fontWeight: 800,
+                    cursor: 'pointer',
+                  }}
+                >
+                  Lihat Status
+                </button>
+              </div>
+            )}
             <div className="ss-search-wrap">
               <Search size={17} className="ss-search-icon" />
               <input
@@ -342,14 +488,16 @@ export default function SelfServiceOrderPage() {
         )}
       </main>
 
-      {!activeOrder && cartCount > 0 && (
+      {(!activeOrder || addingMore) && cartCount > 0 && (
         <div className="ss-cart-bar-wrap">
           <button className="ss-cart-bar" onClick={() => setCheckoutOpen(true)}>
             <span style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
               <ShoppingBag size={20} />
               <span className="ss-cart-count">{cartCount} item</span>
             </span>
-            <span>Pesan Sekarang • {formatRp(cartTotal)}</span>
+            <span>
+              {addingMore ? 'Tambahkan ke Pesanan' : 'Pesan Sekarang'} • {formatRp(cartTotal)}
+            </span>
           </button>
         </div>
       )}

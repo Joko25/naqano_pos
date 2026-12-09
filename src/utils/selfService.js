@@ -219,6 +219,52 @@ export async function fetchActiveSelfServiceOrders(storeCode = getStoreCode()) {
   }
 }
 
+export async function fetchSelfServiceOrderById(orderId) {
+  if (!orderId) return null
+  try {
+    const { data, error } = await supabase
+      .from('self_service_orders')
+      .select('*')
+      .eq('id', orderId)
+      .maybeSingle()
+
+    if (error) return null
+    return data || null
+  } catch {
+    return null
+  }
+}
+
+export async function appendItemsToSelfServiceOrder(existingOrder, newItems, extraTotal, extraNotes = '') {
+  const mergedItems = [...(existingOrder.items || []), ...newItems]
+  const newTotal = Number(existingOrder.total || 0) + Number(extraTotal || 0)
+  const mergedNotes = [existingOrder.notes, extraNotes ? `[Tambahan] ${extraNotes}` : '']
+    .filter(Boolean)
+    .join(' | ')
+
+  const { data, error } = await supabase
+    .from('self_service_orders')
+    .update({
+      items: mergedItems,
+      total: newTotal,
+      notes: mergedNotes,
+      status: 'pending',
+    })
+    .eq('id', existingOrder.id)
+    .select()
+    .single()
+
+  if (error) throw new Error(error.message)
+
+  if (data) {
+    triggerOrderPush(data.store_code, {
+      ...data,
+      customer_name: `${data.customer_name} (➕ Tambahan)`,
+    })
+  }
+  return data
+}
+
 export async function updateSelfServiceOrderStatus(orderId, status) {
   const { error } = await supabase
     .from('self_service_orders')
