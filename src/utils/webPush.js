@@ -67,15 +67,16 @@ export async function subscribeDeviceToPush(storeCode) {
 }
 
 /**
- * Fire-and-forget call to Vercel Serverless Function to push notification to all kasir phones.
+ * Fire-and-forget call to Supabase Edge Function `send-order-push`
+ * to push Lock Screen notifications to all registered kasir devices.
  */
 export function triggerOrderPush(storeCode, order) {
   try {
-    fetch('/api/send-order-push', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ storeCode, order }),
-    }).catch(() => {})
+    supabase.functions
+      .invoke('send-order-push', {
+        body: { storeCode, order },
+      })
+      .catch(() => {})
   } catch {
     // ignore
   }
