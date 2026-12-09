@@ -14,6 +14,7 @@ import {
 } from 'lucide-react'
 import { formatRp } from '../../utils/format'
 import { generateDynamicQRIS } from '../../utils/qris'
+import LandingPage from '../Landing/LandingPage'
 import {
   PAYMENT_STATUS_META,
   SELF_SERVICE_STATUS,
@@ -296,39 +297,10 @@ export default function SelfServiceOrderPage() {
   }
 
   if (!storeCode || !menu || menu.notFound) {
-    return (
-      <div
-        className="ss-shell"
-        style={{
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'center',
-          padding: 24,
-        }}
-      >
-        <div
-          className="ss-tracker"
-          style={{ maxWidth: 420, width: '100%' }}
-        >
-          <div style={{ fontSize: 48 }}>🚫</div>
-          <div style={{ fontSize: 20, fontWeight: 800, color: '#083344' }}>
-            Toko Tidak Terdaftar
-          </div>
-          <p style={{ fontSize: 14, color: '#475569', lineHeight: 1.55 }}>
-            {storeCode ? (
-              <>
-                Kode toko <strong>{storeCode}</strong> tidak ditemukan atau layanan
-                Self-Service belum diaktifkan.
-              </>
-            ) : (
-              <>Link Self-Service tidak memiliki kode toko yang valid.</>
-            )}
-            <br />
-            Silakan scan ulang QR resmi yang tersedia di meja kafe.
-          </p>
-        </div>
-      </div>
-    )
+    if (window.location.pathname !== '/') {
+      window.history.replaceState(null, '', '/')
+    }
+    return <LandingPage />
   }
 
   const statusMeta =
