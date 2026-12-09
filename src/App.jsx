@@ -3,7 +3,7 @@ import {
   Coffee, BarChart2, Settings, ShoppingBag, 
   Menu, X, Clock, Package, Tag,
   ChevronsLeft, ChevronsRight, PlusCircle, Lock,
-  ArrowRight, ChevronLeft, ShoppingCart, Utensils
+  ArrowRight, ChevronLeft, ShoppingCart, Utensils, Bell
 } from 'lucide-react'
 import POSView from './components/POS/POSView'
 import Cart from './components/Cart/Cart'
@@ -28,7 +28,10 @@ import {
   fetchActiveSelfServiceOrders,
   getStoreCode,
   playOrderChime,
+  requestOrderNotificationPermission,
+  showOrderNotification,
   subscribeSelfServiceOrders,
+  unlockOrderAudio,
 } from './utils/selfService'
 import './App.css'
 
@@ -64,6 +67,9 @@ function POSApp() {
   const [needsOwnerSetup, setNeedsOwnerSetup] = useState(false)
   const [currentUser, setCurrentUser] = useState(null)
   const [pendingSsCount, setPendingSsCount] = useState(0)
+  const [notifPerm, setNotifPerm] = useState(() =>
+    typeof Notification !== 'undefined' ? Notification.permission : 'unsupported'
+  )
 
   const { items, getTotal } = useCartStore()
   const itemCount = items.reduce((s, i) => s + i.qty, 0)
@@ -122,26 +128,55 @@ function POSApp() {
 
     const tick = setInterval(() => setNow(new Date()), 1000)
 
-    // Global real-time listener for Self-Service QR Orders across all POS pages
+    // Unlock Web Audio on first user interaction anywhere in POS
+    const handleUnlock = () => unlockOrderAudio()
+    window.addEventListener('pointerdown', handleUnlock, { passive: true })
+    window.addEventListener('keydown', handleUnlock, { passive: true })
+
+    // Global real-time + 10s polling fallback for Self-Service QR Orders
     const storeCode = getStoreCode()
+    const seenIds = new Set()
+    let initialized = false
+
+    const notifyNewOrder = (order) => {
+      if (!order?.id || seenIds.has(order.id)) return
+      seenIds.add(order.id)
+      playOrderChime()
+      toast.info(
+        `🔔 Pesanan QR Meja ${order.table_no || ''} (${order.order_code || ''}) masuk!`
+      )
+      showOrderNotification(order, () => setPage('queue'))
+    }
+
     const refreshPendingCount = async () => {
       const active = await fetchActiveSelfServiceOrders(storeCode)
-      setPendingSsCount(active.filter(o => o.status === 'pending').length)
+      const pending = active.filter(o => o.status === 'pending')
+      if (!initialized) {
+        active.forEach(o => seenIds.add(o.id))
+        initialized = true
+      } else {
+        pending.forEach(o => {
+          if (!seenIds.has(o.id)) notifyNewOrder(o)
+        })
+      }
+      setPendingSsCount(pending.length)
     }
     refreshPendingCount()
 
+    const pollTimer = setInterval(refreshPendingCount, 8000)
+
     const unsubSs = subscribeSelfServiceOrders(storeCode, (payload) => {
-      if (payload.eventType === 'INSERT') {
-        playOrderChime()
-        toast.info(
-          `🔔 Pesanan QR Meja ${payload.new?.table_no || ''} (${payload.new?.order_code || ''}) masuk!`
-        )
+      if (payload.eventType === 'INSERT' && payload.new) {
+        notifyNewOrder(payload.new)
       }
       refreshPendingCount()
     })
 
     return () => {
       clearInterval(tick)
+      clearInterval(pollTimer)
+      window.removeEventListener('pointerdown', handleUnlock)
+      window.removeEventListener('keydown', handleUnlock)
       unsubSs()
     }
   }, [isAuthenticated])
@@ -228,6 +263,41 @@ function POSApp() {
         </nav>
 
         <div className="sidebar-footer">
+          {notifPerm !== 'granted' && notifPerm !== 'unsupported' && (
+            <button
+              type="button"
+              onClick={async () => {
+                const res = await requestOrderNotificationPermission()
+                setNotifPerm(res)
+                playOrderChime()
+                if (res === 'granted') {
+                  toast.success('Notifikasi & suara pesanan QR aktif! 🔔')
+                } else {
+                  toast.info('Suara bel aktif! Izinkan notifikasi browser agar muncul saat tab ditutup.')
+                }
+              }}
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                gap: 6,
+                width: '100%',
+                padding: '8px 10px',
+                borderRadius: 'var(--radius-md)',
+                border: '1px solid var(--tosca)',
+                background: 'rgba(0, 151, 178, 0.12)',
+                color: 'var(--tosca)',
+                fontSize: 12,
+                fontWeight: 700,
+                cursor: 'pointer',
+                marginBottom: 8,
+              }}
+              title="Aktifkan Notifikasi & Bel Pesanan"
+            >
+              <Bell size={14} />
+              {!sidebarCollapsed && <span>Aktifkan Bel Notif</span>}
+            </button>
+          )}
           <div className="sidebar-time">
             <span className="time-clock">{timeStr}</span>
             <span className="time-date">{dateStr}</span>

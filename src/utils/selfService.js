@@ -302,23 +302,92 @@ export function subscribeSelfServiceOrders(storeCode, onChange) {
   }
 }
 
+let sharedAudioCtx = null
+let audioUnlocked = false
+
+export function unlockOrderAudio() {
+  try {
+    const AudioCtx = window.AudioContext || window.webkitAudioContext
+    if (!AudioCtx) return
+    if (!sharedAudioCtx) {
+      sharedAudioCtx = new AudioCtx()
+    }
+    if (sharedAudioCtx.state === 'suspended') {
+      sharedAudioCtx.resume()
+    }
+    audioUnlocked = true
+  } catch {
+    // ignore
+  }
+}
+
 export function playOrderChime() {
   try {
     const AudioCtx = window.AudioContext || window.webkitAudioContext
     if (!AudioCtx) return
-    const ctx = new AudioCtx()
-    ;[660, 880].forEach((freq, i) => {
+    if (!sharedAudioCtx) {
+      sharedAudioCtx = new AudioCtx()
+    }
+    if (sharedAudioCtx.state === 'suspended') {
+      sharedAudioCtx.resume()
+    }
+    const ctx = sharedAudioCtx
+    // Unmistakable double café service bell: "Ting-Tong! Ting-Tong!"
+    const notes = [
+      { freq: 880, start: 0, dur: 0.22 },
+      { freq: 1174.66, start: 0.16, dur: 0.3 },
+      { freq: 880, start: 0.46, dur: 0.22 },
+      { freq: 1174.66, start: 0.62, dur: 0.38 },
+    ]
+    notes.forEach(({ freq, start, dur }) => {
       const osc = ctx.createOscillator()
       const gain = ctx.createGain()
       osc.type = 'triangle'
-      osc.frequency.setValueAtTime(freq, ctx.currentTime + i * 0.12)
-      gain.gain.setValueAtTime(0.18, ctx.currentTime + i * 0.12)
-      gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + i * 0.12 + 0.22)
+      osc.frequency.setValueAtTime(freq, ctx.currentTime + start)
+      gain.gain.setValueAtTime(0.32, ctx.currentTime + start)
+      gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + start + dur)
       osc.connect(gain)
       gain.connect(ctx.destination)
-      osc.start(ctx.currentTime + i * 0.12)
-      osc.stop(ctx.currentTime + i * 0.12 + 0.22)
+      osc.start(ctx.currentTime + start)
+      osc.stop(ctx.currentTime + start + dur)
     })
+  } catch {
+    // ignore
+  }
+}
+
+export function isOrderAudioUnlocked() {
+  return audioUnlocked
+}
+
+export async function requestOrderNotificationPermission() {
+  unlockOrderAudio()
+  if (typeof Notification === 'undefined') return 'unsupported'
+  if (Notification.permission === 'granted') return 'granted'
+  try {
+    return await Notification.requestPermission()
+  } catch {
+    return Notification.permission
+  }
+}
+
+export function showOrderNotification(order, onClick) {
+  if (typeof Notification === 'undefined' || Notification.permission !== 'granted') {
+    return
+  }
+  try {
+    const totalStr = Number(order?.total || 0).toLocaleString('id-ID')
+    const notif = new Notification(`🔔 Pesanan QR Meja ${order?.table_no || ''}`, {
+      body: `${order?.customer_name || 'Tamu'} (${order?.order_code || ''}) • Rp ${totalStr}`,
+      icon: '/game/assets/naqano-logo-cropped.png',
+      tag: order?.id || 'naqano-qr-order',
+      requireInteraction: true,
+    })
+    notif.onclick = () => {
+      window.focus()
+      if (onClick) onClick()
+      notif.close()
+    }
   } catch {
     // ignore
   }
