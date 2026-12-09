@@ -159,6 +159,7 @@ const els = {
   customersGrid: document.getElementById("customersGrid"),
   hostAvatar: document.getElementById("hostAvatar"),
   hostSpeech: document.getElementById("hostSpeech"),
+  cupVisual: document.getElementById("cupVisual"),
   cupLayers: document.getElementById("cupLayers"),
   cupIceWrap: document.getElementById("cupIceWrap"),
   cupName: document.getElementById("cupName"),
@@ -217,6 +218,92 @@ function setHost(message, mood = "explain") {
     sip: "assets/barista-sipping.jpg",
   };
   els.hostAvatar.src = imgMap[mood] || imgMap.explain;
+}
+
+function haptic(pattern) {
+  try {
+    if (navigator.vibrate) navigator.vibrate(pattern);
+  } catch {
+    // ignore
+  }
+}
+
+function triggerCupSquish() {
+  if (!els.cupVisual) return;
+  els.cupVisual.classList.remove("squish");
+  void els.cupVisual.offsetWidth;
+  els.cupVisual.classList.add("squish");
+}
+
+function triggerHostJoy() {
+  const wrap = els.hostAvatar?.parentElement;
+  if (!wrap) return;
+  wrap.classList.remove("bounce-joy");
+  void wrap.offsetWidth;
+  wrap.classList.add("bounce-joy");
+}
+
+function triggerScreenShake() {
+  const shell = document.querySelector(".app-shell");
+  if (!shell) return;
+  shell.classList.remove("screen-shake");
+  void shell.offsetWidth;
+  shell.classList.add("screen-shake");
+}
+
+function flyIngredientToCup(ing, sourceEl) {
+  if (!sourceEl || !els.cupVisual) return;
+  const from = sourceEl.getBoundingClientRect();
+  const to = els.cupVisual.getBoundingClientRect();
+
+  const el = document.createElement("div");
+  el.className = "fly-emoji";
+  el.textContent = INGREDIENTS[ing].emoji;
+  el.style.left = `${from.left + from.width / 2}px`;
+  el.style.top = `${from.top + from.height / 2}px`;
+  els.fxLayer.appendChild(el);
+
+  requestAnimationFrame(() => {
+    el.style.left = `${to.left + to.width / 2}px`;
+    el.style.top = `${to.top + to.height / 2}px`;
+    el.style.transform = "translate(-50%, -50%) scale(0.45) rotate(24deg)";
+    el.style.opacity = "0.2";
+  });
+
+  setTimeout(() => el.remove(), 340);
+}
+
+function spawnConfettiBurst(targetEl) {
+  const rect = targetEl
+    ? targetEl.getBoundingClientRect()
+    : { left: window.innerWidth / 2, top: window.innerHeight / 3, width: 0, height: 0 };
+  const cx = rect.left + rect.width / 2;
+  const cy = rect.top + rect.height / 2;
+  const icons = ["✨", "⭐", "☕", "💚", "🎉", "✨"];
+
+  icons.forEach((sym, i) => {
+    const p = document.createElement("div");
+    p.className = "confetti-particle";
+    p.textContent = sym;
+    const angle = (i / icons.length) * Math.PI * 2 + Math.random() * 0.5;
+    const dist = 48 + Math.random() * 44;
+    p.style.left = `${cx}px`;
+    p.style.top = `${cy}px`;
+    p.style.setProperty("--dx", `${Math.cos(angle) * dist}px`);
+    p.style.setProperty("--dy", `${Math.sin(angle) * dist - 22}px`);
+    p.style.setProperty("--rot", `${(Math.random() - 0.5) * 160}deg`);
+    els.fxLayer.appendChild(p);
+    setTimeout(() => p.remove(), 750);
+  });
+}
+
+function showComboBanner(combo) {
+  if (combo < 2) return;
+  const div = document.createElement("div");
+  div.className = "combo-banner";
+  div.textContent = `COMBO x${combo}! 🔥`;
+  els.fxLayer.appendChild(div);
+  setTimeout(() => div.remove(), 920);
 }
 
 function spawnFloatText(text, targetEl, isBad = false) {
@@ -320,8 +407,9 @@ function renderCustomers() {
         )
         .join("");
 
-      return `<div class="customer-card${isMatch ? " match-ready" : ""}" data-slot="${idx}">
+      return `<div class="customer-card${isMatch ? " match-ready" : ""}${cust.justSpawned ? " enter-pop" : ""}" data-slot="${idx}">
         <span class="slot-key">${idx + 1}</span>
+        ${isMatch ? '<span class="match-tap-pill">TAP!</span>' : ""}
         <div class="customer-avatar">${cust.avatar}</div>
         <div class="order-name">${cust.recipe.name}</div>
         <div class="order-ingredients">${ingPills}</div>
@@ -353,24 +441,34 @@ function spawnCustomer(forceSlot = -1) {
     recipe,
     patience: maxPatience,
     maxPatience,
+    justSpawned: true,
   };
   renderCustomers();
+  setTimeout(() => {
+    if (state.slots[slotIdx]) state.slots[slotIdx].justSpawned = false;
+  }, 400);
 }
 
-function addIngredient(ing) {
+function addIngredient(ing, sourceEl = null) {
   if (!state.running) return;
   if (state.cup.length >= 3) {
     sfx.error();
+    haptic([35, 25, 35]);
+    triggerScreenShake();
     setHost("Gelasnya sudah penuh (maks. 3 bahan)! Tap <strong>Sajikan</strong> atau <strong>Reset</strong>.", "explain");
     return;
   }
   if (state.cup.includes(ing)) {
     sfx.error();
+    haptic(25);
     setHost(`${INGREDIENTS[ing].label} sudah ada di gelas! Pilih bahan lainnya ya.`, "explain");
     return;
   }
   state.cup.push(ing);
   sfx.pour(state.cup.length);
+  haptic(18);
+  flyIngredientToCup(ing, sourceEl || els.ingredientsGrid.querySelector(`[data-ing="${ing}"]`));
+  triggerCupSquish();
   renderCup();
 }
 
@@ -400,6 +498,8 @@ function serveToSlot(slotIdx) {
 
   if (targetIdx === -1 || !state.slots[targetIdx]) {
     sfx.error();
+    haptic([40, 30, 40]);
+    triggerScreenShake();
     state.combo = 1;
     updateHud();
     setHost("Ups! Racikannya belum cocok dengan pesanan pelanggan mana pun. Coba cek resepnya!", "explain");
@@ -429,7 +529,11 @@ function serveToSlot(slotIdx) {
     }
 
     sfx.serve(state.combo);
+    haptic(28);
     spawnFloatText(`+${earned}`, cardEl);
+    spawnConfettiBurst(cardEl);
+    triggerHostJoy();
+    if (state.combo >= 3) showComboBanner(state.combo);
 
     const cheers = [
       `Mantap! <strong>${customer.recipe.name}</strong> meluncur! (+${earned} poin)`,
@@ -575,7 +679,7 @@ function startGame() {
 els.ingredientsGrid.addEventListener("click", (e) => {
   const btn = e.target.closest("[data-ing]");
   if (!btn) return;
-  addIngredient(btn.dataset.ing);
+  addIngredient(btn.dataset.ing, btn);
 });
 
 els.customersGrid.addEventListener("click", (e) => {
