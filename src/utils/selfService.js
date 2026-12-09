@@ -70,51 +70,40 @@ export async function syncMenuToCloud() {
 }
 
 /**
- * Fetch menu for Customer Self-Service page (/order)
- * Tries Supabase first, falls back to local Dexie DB if testing on same device.
+ * Fetch menu for Customer Self-Service page (/order).
+ * Strictly validates that `storeCode` is registered in Supabase `public_menus`.
  */
-export async function fetchPublicMenu(storeCode = getStoreCode()) {
+export async function fetchPublicMenu(storeCode) {
+  const cleanCode = (storeCode || '').trim().toLowerCase()
+  if (!cleanCode) {
+    return { notFound: true, storeCode: '' }
+  }
+
   try {
     const { data, error } = await supabase
       .from('public_menus')
       .select('*')
-      .eq('store_code', storeCode)
+      .eq('store_code', cleanCode)
       .maybeSingle()
 
-    if (!error && data && Array.isArray(data.products) && data.products.length > 0) {
-      return {
-        source: 'cloud',
-        storeCode: data.store_code,
-        shopName: data.shop_name || 'NAQANO Coffee',
-        shopAddress: data.shop_address || '',
-        shopLogo: data.shop_logo || '',
-        qrisNumber: data.qris_number || '',
-        categories: data.categories || [],
-        products: data.products || [],
-        addons: data.addons || [],
-      }
+    if (error || !data || !Array.isArray(data.products) || data.products.length === 0) {
+      return { notFound: true, storeCode: cleanCode }
+    }
+
+    return {
+      notFound: false,
+      source: 'cloud',
+      storeCode: data.store_code,
+      shopName: data.shop_name || 'NAQANO Coffee',
+      shopAddress: data.shop_address || '',
+      shopLogo: data.shop_logo || '',
+      qrisNumber: data.qris_number || '',
+      categories: data.categories || [],
+      products: data.products || [],
+      addons: data.addons || [],
     }
   } catch {
-    // Fallback to local Dexie below
-  }
-
-  const [settings, categories, products, addons] = await Promise.all([
-    getAllSettings(),
-    db.categories.toArray(),
-    db.products.toArray(),
-    db.addons.toArray(),
-  ])
-
-  return {
-    source: 'local',
-    storeCode,
-    shopName: settings.shopName || 'NAQANO Coffee',
-    shopAddress: settings.shopAddress || '',
-    shopLogo: settings.shopLogo || '',
-    qrisNumber: settings.qrisNumber || '',
-    categories,
-    products: products.filter((p) => p.isActive !== 0),
-    addons: addons.filter((a) => a.isActive !== 0),
+    return { notFound: true, storeCode: cleanCode }
   }
 }
 

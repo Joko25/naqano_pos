@@ -23,7 +23,6 @@ import {
   fetchPublicMenu,
   fetchSelfServiceOrderById,
   getOrderPaymentStatus,
-  getStoreCode,
   playOrderChime,
   subscribeSelfServiceOrders,
 } from '../../utils/selfService'
@@ -32,7 +31,7 @@ import './SelfService.css'
 export default function SelfServiceOrderPage() {
   const params = new URLSearchParams(window.location.search)
   const initialTable = params.get('meja') || params.get('table') || 'Takeaway'
-  const storeCode = getStoreCode()
+  const storeCode = (params.get('store') || '').trim().toLowerCase()
 
   const [menu, setMenu] = useState(null)
   const [loading, setLoading] = useState(true)
@@ -291,7 +290,43 @@ export default function SelfServiceOrderPage() {
   if (loading) {
     return (
       <div className="ss-shell" style={{ display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-        <div style={{ fontWeight: 700, color: '#0097b2' }}>Memuat menu NAQANO... ☕</div>
+        <div style={{ fontWeight: 700, color: '#0097b2' }}>Memuat menu... ☕</div>
+      </div>
+    )
+  }
+
+  if (!storeCode || !menu || menu.notFound) {
+    return (
+      <div
+        className="ss-shell"
+        style={{
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'center',
+          padding: 24,
+        }}
+      >
+        <div
+          className="ss-tracker"
+          style={{ maxWidth: 420, width: '100%' }}
+        >
+          <div style={{ fontSize: 48 }}>🚫</div>
+          <div style={{ fontSize: 20, fontWeight: 800, color: '#083344' }}>
+            Toko Tidak Terdaftar
+          </div>
+          <p style={{ fontSize: 14, color: '#475569', lineHeight: 1.55 }}>
+            {storeCode ? (
+              <>
+                Kode toko <strong>{storeCode}</strong> tidak ditemukan atau layanan
+                Self-Service belum diaktifkan.
+              </>
+            ) : (
+              <>Link Self-Service tidak memiliki kode toko yang valid.</>
+            )}
+            <br />
+            Silakan scan ulang QR resmi yang tersedia di meja kafe.
+          </p>
+        </div>
       </div>
     )
   }
