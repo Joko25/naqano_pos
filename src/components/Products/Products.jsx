@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react'
 import { db } from '../../db'
 import { formatRp } from '../../utils/format'
+import { getProductImage } from '../../utils/menuImages'
 import { Modal, Toggle, ConfirmModal, EmptyState, toast } from '../ui'
 import './Products.css'
 const EMOJI_OPTIONS = ['☕', '🧋', '🍵', '🍫', '🧃', '🥤', '🫖', '🍞', '🥐', '🥖', '🥨', '🥯', '🥞', '🍳', '🥩', '🍗', '🍖', '🍔', '🍟', '🍕', '🌭', '🥪', '🌮', '🌯', '🥗', '🥘', '🍜', '🍝', '🍲', '🍛', '🍣', '🍱', '🥟', '🍤', '🍙', '🍦', '🍧', '🍨', '🍩', '🍪', '🧁', '🍰', '🎂', '🍮', '🍿']
@@ -121,7 +122,18 @@ export default function Products({ role }) {
                 <tr key={p.id}>
                   <td data-label="">
                     <div className="product-row-info">
-                      <span className="product-row-emoji">{p.emoji || '☕'}</span>
+                      <img
+                        src={getProductImage(p)}
+                        alt={p.name}
+                        style={{
+                          width: 42,
+                          height: 42,
+                          borderRadius: 10,
+                          objectFit: 'cover',
+                          border: '1px solid rgba(13,148,136,0.18)',
+                          flexShrink: 0,
+                        }}
+                      />
                       <div className="product-row-name-wrap">
                         <span className="product-row-name">{p.name}</span>
                         {p.temp && p.temp !== 'None' && (
@@ -275,55 +287,119 @@ function ProductFormModal({ open, onClose, onSave, initial, categories = [] }) {
       </>}
     >
       <div className="product-form">
-        <div className="emoji-picker-row">
-          <span className="selected-emoji">{form.emoji}</span>
-          <div className="emoji-options">
-            {EMOJI_OPTIONS.map(e => (
-              <button
-                key={e}
-                className={`emoji-opt ${form.emoji === e ? 'active' : ''}`}
-                onClick={() => set('emoji', e)}
-              >{e}</button>
-            ))}
-          </div>
-        </div>
-
+        {/* Premium Photo Upload Card with Live Placeholder Preview */}
         <div className="input-group">
-          <label className="input-label">Foto Menu (Untuk Self-Service /order)</label>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-            {form.imageUrl && (
+          <label className="input-label">Foto Produk (Tampil di POS & Self-Service /order)</label>
+          <div
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              gap: 14,
+              padding: 12,
+              borderRadius: 16,
+              background: 'linear-gradient(135deg, #f0fdfa 0%, #f8fafc 100%)',
+              border: '1.5px dashed rgba(13, 148, 136, 0.35)',
+            }}
+          >
+            <label
+              htmlFor="prod-img-upload"
+              style={{
+                position: 'relative',
+                width: 108,
+                height: 82,
+                borderRadius: 12,
+                overflow: 'hidden',
+                cursor: 'pointer',
+                flexShrink: 0,
+                boxShadow: '0 4px 12px rgba(8,51,68,0.1)',
+                display: 'block',
+              }}
+            >
               <img
-                src={form.imageUrl}
-                alt="Preview"
-                style={{ width: 64, height: 64, borderRadius: 12, objectFit: 'cover', border: '1.5px solid #cbd5e1' }}
+                src={getProductImage(form)}
+                alt="Preview menu"
+                style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}
               />
-            )}
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 6, flex: 1 }}>
-              <input type="file" accept="image/*" onChange={handleImageUpload} style={{ fontSize: 12 }} />
-              {form.imageUrl && (
-                <button
-                  type="button"
-                  className="btn btn-outline btn-sm"
-                  style={{ width: 'fit-content', color: '#ef4444' }}
-                  onClick={() => set('imageUrl', '')}
+              {!form.imageUrl && (
+                <span
+                  style={{
+                    position: 'absolute',
+                    bottom: 4,
+                    left: 4,
+                    right: 4,
+                    textAlign: 'center',
+                    fontSize: 9,
+                    fontWeight: 800,
+                    background: 'rgba(8,51,68,0.75)',
+                    color: '#fff',
+                    padding: '2px 4px',
+                    borderRadius: 6,
+                  }}
                 >
-                  Hapus Foto
-                </button>
+                  Placeholder
+                </span>
               )}
+            </label>
+
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 6, flex: 1 }}>
+              <input
+                id="prod-img-upload"
+                type="file"
+                accept="image/*"
+                onChange={handleImageUpload}
+                style={{ display: 'none' }}
+              />
+              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                <label
+                  htmlFor="prod-img-upload"
+                  className="btn btn-amber btn-sm"
+                  style={{ cursor: 'pointer' }}
+                >
+                  📷 {form.imageUrl ? 'Ganti Foto' : 'Pilih Foto Menu'}
+                </label>
+                {form.imageUrl && (
+                  <button
+                    type="button"
+                    className="btn btn-outline btn-sm"
+                    style={{ color: '#ef4444', borderColor: 'rgba(239,68,68,0.35)' }}
+                    onClick={() => set('imageUrl', '')}
+                  >
+                    Pakai Placeholder
+                  </button>
+                )}
+              </div>
+              <span style={{ fontSize: 11, color: '#64748b', lineHeight: 1.35 }}>
+                Otomatis dikompres ringan. Jika kosong, memakai foto placeholder otomatis sesuai nama menu.
+              </span>
             </div>
           </div>
         </div>
 
         <div className="input-group">
           <label className="input-label" htmlFor="prod-name">Nama Produk</label>
-           <input id="prod-name" className="input" value={form.name} onChange={e => set('name', e.target.value)} placeholder="Contoh: Es Teh Manis atau Nasi Goreng" autoFocus />
+           <input id="prod-name" className="input" value={form.name} onChange={e => set('name', e.target.value)} placeholder="Contoh: Es Kopi Susu atau Nasi Goreng" autoFocus />
         </div>
 
-        <div className="input-group">
-          <label className="input-label" htmlFor="prod-cat">Kategori</label>
-          <select id="prod-cat" className="select" value={form.category} onChange={e => set('category', e.target.value)}>
-            {categories.map(c => <option key={c.id} value={c.name}>{c.icon} {c.name}</option>)}
-          </select>
+        <div style={{ display: 'grid', gridTemplateColumns: '1fr 120px', gap: 10 }}>
+          <div className="input-group">
+            <label className="input-label" htmlFor="prod-cat">Kategori</label>
+            <select id="prod-cat" className="select" value={form.category} onChange={e => set('category', e.target.value)}>
+              {categories.map(c => <option key={c.id} value={c.name}>{c.icon} {c.name}</option>)}
+            </select>
+          </div>
+          <div className="input-group">
+            <label className="input-label" htmlFor="prod-emoji">Ikon</label>
+            <select
+              id="prod-emoji"
+              className="select"
+              value={form.emoji}
+              onChange={e => set('emoji', e.target.value)}
+            >
+              {EMOJI_OPTIONS.map(e => (
+                <option key={e} value={e}>{e}</option>
+              ))}
+            </select>
+          </div>
         </div>
 
         <div className="input-group">
