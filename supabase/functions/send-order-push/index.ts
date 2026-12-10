@@ -7,6 +7,43 @@ const corsHeaders = {
   'Access-Control-Allow-Methods': 'POST, OPTIONS',
 }
 
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
+
+async function sendPushToSubs(
+  supabase: ReturnType<typeof createClient>,
+  subs: Array<{ id: string; endpoint: string; p256dh: string; auth: string }>,
+  payload: string
+) {
+  let sent = 0
+  const expiredIds: string[] = []
+
+  await Promise.all(
+    subs.map(async (sub) => {
+      try {
+        await webpush.sendNotification(
+          {
+            endpoint: sub.endpoint,
+            keys: { p256dh: sub.p256dh, auth: sub.auth },
+          },
+          payload
+        )
+        sent += 1
+      } catch (err: unknown) {
+        const statusCode = (err as { statusCode?: number })?.statusCode
+        if (statusCode === 404 || statusCode === 410) {
+          expiredIds.push(sub.id)
+        }
+      }
+    })
+  )
+
+  if (expiredIds.length > 0) {
+    await supabase.from('push_subscriptions').delete().in('id', expiredIds)
+  }
+
+  return { sent, cleaned: expiredIds.length }
+}
+
 Deno.serve(async (req) => {
   if (req.method === 'OPTIONS') {
     return new Response('ok', { headers: corsHeaders })
@@ -60,42 +97,59 @@ Deno.serve(async (req) => {
     }
 
     const totalStr = Number(order.total || 0).toLocaleString('id-ID')
-    const payload = JSON.stringify({
+    const baseBody = `${order.customer_name || 'Tamu'} (${order.order_code || ''}) • Rp ${totalStr}`
+
+    // 1. Send immediate first push right away
+    const firstPayload = JSON.stringify({
       title: `🔔 Pesanan QR Meja ${order.table_no || ''}`,
-      body: `${order.customer_name || 'Tamu'} (${order.order_code || ''}) • Rp ${totalStr}`,
+      body: baseBody,
       url: '/pos',
       tag: order.id || 'naqano-qr-order',
     })
+    const firstResult = await sendPushToSubs(supabase, subs, firstPayload)
 
-    let sent = 0
-    const expiredIds: string[] = []
+    // 2. Schedule GoFood-style background repeat reminders every 12s (up to 4x)
+    //    Stops immediately as soon as order is accepted (preparing) or rejected (canceled)!
+    const repeatLoop = async () => {
+      if (!order.id) return
+      for (let attempt = 2; attempt <= 5; attempt++) {
+        await sleep(12000)
 
-    await Promise.all(
-      subs.map(async (sub) => {
-        try {
-          await webpush.sendNotification(
-            {
-              endpoint: sub.endpoint,
-              keys: { p256dh: sub.p256dh, auth: sub.auth },
-            },
-            payload
-          )
-          sent += 1
-        } catch (err: unknown) {
-          const statusCode = (err as { statusCode?: number })?.statusCode
-          if (statusCode === 404 || statusCode === 410) {
-            expiredIds.push(sub.id)
-          }
+        const { data: latest } = await supabase
+          .from('self_service_orders')
+          .select('status')
+          .eq('id', order.id)
+          .maybeSingle()
+
+        if (!latest || latest.status !== 'pending') {
+          break
         }
-      })
-    )
 
-    if (expiredIds.length > 0) {
-      await supabase.from('push_subscriptions').delete().in('id', expiredIds)
+        const { data: freshSubs } = await supabase
+          .from('push_subscriptions')
+          .select('id, endpoint, p256dh, auth')
+          .eq('store_code', storeCode)
+
+        if (!freshSubs || freshSubs.length === 0) break
+
+        const reminderPayload = JSON.stringify({
+          title: `🔔 [${attempt}/5] Pesanan QR Meja ${order.table_no || ''} Menunggu!`,
+          body: `${baseBody} — Segera terima di POS!`,
+          url: '/pos',
+          tag: order.id,
+        })
+        await sendPushToSubs(supabase, freshSubs, reminderPayload)
+      }
+    }
+
+    // Use EdgeRuntime.waitUntil so response returns immediately while reminders continue in background
+    const runtime = (globalThis as unknown as { EdgeRuntime?: { waitUntil: (p: Promise<unknown>) => void } }).EdgeRuntime
+    if (runtime?.waitUntil) {
+      runtime.waitUntil(repeatLoop())
     }
 
     return new Response(
-      JSON.stringify({ sent, cleaned: expiredIds.length }),
+      JSON.stringify({ ...firstResult, repeatScheduled: true }),
       { status: 200, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
     )
   } catch (err: unknown) {

@@ -24,7 +24,9 @@ self.addEventListener('push', (event) => {
       icon: '/game/assets/naqano-logo-cropped.png',
       badge: '/game/assets/naqano-logo-cropped.png',
       tag: payload.tag || 'naqano-qr-order',
-      vibrate: [250, 100, 250, 100, 300],
+      renotify: true,
+      silent: false,
+      vibrate: [300, 120, 300, 120, 350],
       requireInteraction: true,
       data: { url: payload.url || '/pos' },
     })
