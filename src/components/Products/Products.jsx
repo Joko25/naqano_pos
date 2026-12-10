@@ -197,18 +197,49 @@ export default function Products({ role }) {
 
 function ProductFormModal({ open, onClose, onSave, initial, categories = [] }) {
   const defaultCat = categories[0]?.name || 'Kopi'
-  const empty = { name: '', category: defaultCat, temp: 'None', priceDirect: '', priceOnline: '', costPrice: '', emoji: '☕', isActive: 1 }
+  const empty = { name: '', category: defaultCat, temp: 'None', priceDirect: '', priceOnline: '', costPrice: '', emoji: '☕', imageUrl: '', isActive: 1 }
   const [form, setForm] = useState(empty)
 
   useEffect(() => {
     if (initial) {
-      setForm({ ...initial, priceDirect: String(initial.priceDirect), priceOnline: String(initial.priceOnline), costPrice: String(initial.costPrice || '') })
+      setForm({ ...initial, imageUrl: initial.imageUrl || '', priceDirect: String(initial.priceDirect), priceOnline: String(initial.priceOnline), costPrice: String(initial.costPrice || '') })
     } else {
       setForm(empty)
     }
   }, [initial, open])
 
   const set = (k, v) => setForm(f => ({ ...f, [k]: v }))
+
+  const handleImageUpload = (e) => {
+    const file = e.target.files?.[0]
+    if (!file) return
+    const reader = new FileReader()
+    reader.onload = (ev) => {
+      const img = new Image()
+      img.onload = () => {
+        const maxDim = 480
+        let { width, height } = img
+        if (width > maxDim || height > maxDim) {
+          if (width > height) {
+            height = Math.round((height * maxDim) / width)
+            width = maxDim
+          } else {
+            width = Math.round((width * maxDim) / height)
+            height = maxDim
+          }
+        }
+        const canvas = document.createElement('canvas')
+        canvas.width = width
+        canvas.height = height
+        const ctx = canvas.getContext('2d')
+        ctx.drawImage(img, 0, 0, width, height)
+        const compressed = canvas.toDataURL('image/jpeg', 0.78)
+        set('imageUrl', compressed)
+      }
+      img.src = ev.target.result
+    }
+    reader.readAsDataURL(file)
+  }
 
   const handleNumChange = (field, val) => {
     if (val === '' || /^\d*\.?\d*$/.test(val)) {
@@ -229,6 +260,7 @@ function ProductFormModal({ open, onClose, onSave, initial, categories = [] }) {
       priceOnline: parseFloat(form.priceOnline) || 0,
       costPrice: parseFloat(form.costPrice) || 0,
       emoji: form.emoji,
+      imageUrl: form.imageUrl || '',
       isActive: form.isActive ? 1 : 0,
     })
   }
@@ -253,6 +285,32 @@ function ProductFormModal({ open, onClose, onSave, initial, categories = [] }) {
                 onClick={() => set('emoji', e)}
               >{e}</button>
             ))}
+          </div>
+        </div>
+
+        <div className="input-group">
+          <label className="input-label">Foto Menu (Untuk Self-Service /order)</label>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+            {form.imageUrl && (
+              <img
+                src={form.imageUrl}
+                alt="Preview"
+                style={{ width: 64, height: 64, borderRadius: 12, objectFit: 'cover', border: '1.5px solid #cbd5e1' }}
+              />
+            )}
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 6, flex: 1 }}>
+              <input type="file" accept="image/*" onChange={handleImageUpload} style={{ fontSize: 12 }} />
+              {form.imageUrl && (
+                <button
+                  type="button"
+                  className="btn btn-outline btn-sm"
+                  style={{ width: 'fit-content', color: '#ef4444' }}
+                  onClick={() => set('imageUrl', '')}
+                >
+                  Hapus Foto
+                </button>
+              )}
+            </div>
           </div>
         </div>
 

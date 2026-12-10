@@ -16,6 +16,7 @@ import {
 } from 'lucide-react'
 import { formatRp } from '../../utils/format'
 import { generateDynamicQRIS } from '../../utils/qris'
+import { getProductImage } from '../../utils/menuImages'
 import {
   ORDER_MODE_LABELS,
   PAYMENT_STATUS_META,
@@ -417,29 +418,69 @@ export default function SelfServiceOrderPage() {
 
   return (
     <div className="ss-shell">
-      <header className="ss-header">
-        <div className="ss-header-inner">
-          <div className="ss-brand">
-            <img
-              src={menu.shopLogo || '/game/assets/naqano-logo-cropped.png'}
-              alt={menu.shopName}
-              className="ss-logo"
-            />
-            <div>
-              <div className="ss-shop-name">{menu.shopName}</div>
-              <div className="ss-table-pill">
-                <Coffee size={12} />{' '}
-                {orderMode === 'dine_in'
-                  ? `Dine-In • Meja ${tableNo}`
-                  : ORDER_MODE_LABELS[orderMode]}
+      <header className="ss-hero">
+        <div className="ss-hero-inner">
+          <div className="ss-hero-top">
+            <div className="ss-brand">
+              <img
+                src={menu.shopLogo || '/game/assets/naqano-logo-cropped.png'}
+                alt={menu.shopName}
+                className="ss-logo"
+              />
+              <div>
+                <div className="ss-shop-name">{menu.shopName}</div>
+                <div className="ss-open-row">
+                  <span className="ss-live-dot" />
+                  <span className="ss-table-pill">
+                    <Coffee size={11} />{' '}
+                    {orderMode === 'dine_in'
+                      ? `Meja ${tableNo}`
+                      : ORDER_MODE_LABELS[orderMode]}
+                  </span>
+                </div>
               </div>
             </div>
+
+            {menu.gameEnabled && (
+              <button className="ss-game-btn" onClick={() => setGameOpen(true)}>
+                <Gamepad2 size={15} /> Game 🎁
+              </button>
+            )}
           </div>
 
-          {menu.gameEnabled && (
-            <button className="ss-game-btn" onClick={() => setGameOpen(true)}>
-              <Gamepad2 size={16} /> Main Game
-            </button>
+          {!activeOrder && !addingMore && (
+            <div
+              className="ss-mode-switch"
+              style={{
+                gridTemplateColumns: menu.deliveryEnabled
+                  ? 'repeat(3, 1fr)'
+                  : 'repeat(2, 1fr)',
+              }}
+            >
+              <button
+                type="button"
+                className={`ss-mode-btn ${orderMode === 'dine_in' ? 'active' : ''}`}
+                onClick={() => setOrderMode('dine_in')}
+              >
+                🍽️ Dine-In
+              </button>
+              <button
+                type="button"
+                className={`ss-mode-btn ${orderMode === 'takeaway' ? 'active' : ''}`}
+                onClick={() => setOrderMode('takeaway')}
+              >
+                🛍️ Takeaway
+              </button>
+              {menu.deliveryEnabled && (
+                <button
+                  type="button"
+                  className={`ss-mode-btn ${orderMode === 'delivery' ? 'active' : ''}`}
+                  onClick={() => setOrderMode('delivery')}
+                >
+                  🛵 Delivery
+                </button>
+              )}
+            </div>
           )}
         </div>
       </header>
@@ -736,61 +777,14 @@ export default function SelfServiceOrderPage() {
           </div>
         ) : (
           <>
-            {/* Order Mode Selector (Dine-In / Takeaway / Delivery) */}
-            {!addingMore && (
-              <div
-                style={{
-                  display: 'grid',
-                  gridTemplateColumns: menu.deliveryEnabled ? 'repeat(3, 1fr)' : 'repeat(2, 1fr)',
-                  gap: 8,
-                  marginBottom: 12,
-                }}
-              >
-                <button
-                  type="button"
-                  className={`ss-pay-opt ${orderMode === 'dine_in' ? 'active' : ''}`}
-                  style={{ padding: '10px 6px', fontSize: 12 }}
-                  onClick={() => setOrderMode('dine_in')}
-                >
-                  🍽️ Dine-In
-                </button>
-                <button
-                  type="button"
-                  className={`ss-pay-opt ${orderMode === 'takeaway' ? 'active' : ''}`}
-                  style={{ padding: '10px 6px', fontSize: 12 }}
-                  onClick={() => setOrderMode('takeaway')}
-                >
-                  🛍️ Takeaway
-                </button>
-                {menu.deliveryEnabled && (
-                  <button
-                    type="button"
-                    className={`ss-pay-opt ${orderMode === 'delivery' ? 'active' : ''}`}
-                    style={{ padding: '10px 6px', fontSize: 12 }}
-                    onClick={() => setOrderMode('delivery')}
-                  >
-                    🛵 Delivery
-                  </button>
-                )}
-              </div>
-            )}
-
             {/* Free Delivery Promo Strip */}
             {!addingMore && orderMode === 'delivery' && menu.deliveryEnabled && (
-              <div
-                style={{
-                  background: 'rgba(16, 185, 129, 0.12)',
-                  border: '1.5px solid #10b981',
-                  borderRadius: 14,
-                  padding: '9px 12px',
-                  marginBottom: 12,
-                  fontSize: 12,
-                  fontWeight: 700,
-                  color: '#065f46',
-                }}
-              >
-                🛵 <strong>GRATIS ONGKIR</strong> untuk jarak &lt; {menu.freeDeliveryRadiusKm} km! Di atas itu ongkir flat{' '}
-                <strong>{formatRp(menu.deliveryFee)}</strong> (maks. {menu.maxDeliveryKm} km).
+              <div className="ss-promo-banner">
+                <span>🛵</span>
+                <span>
+                  <strong>GRATIS ONGKIR</strong> jarak &lt; {menu.freeDeliveryRadiusKm} km! Di atas itu flat{' '}
+                  <strong>{formatRp(menu.deliveryFee)}</strong> (maks. {menu.maxDeliveryKm} km).
+                </span>
               </div>
             )}
 
@@ -854,31 +848,55 @@ export default function SelfServiceOrderPage() {
             </div>
 
             <div className="ss-grid">
-              {filteredProducts.map((prod) => (
-                <div key={prod.id} className="ss-card">
-                  <div>
-                    <div className="ss-card-top">
-                      <span className="ss-emoji">{prod.emoji || '☕'}</span>
+              {filteredProducts.map((prod) => {
+                const qtyInCart = cart
+                  .filter((i) => i.productId === prod.id)
+                  .reduce((s, i) => s + i.qty, 0)
+                return (
+                  <div
+                    key={prod.id}
+                    className="ss-card"
+                    onClick={() => openProductOptions(prod)}
+                  >
+                    <div className="ss-card-media">
+                      <img
+                        src={getProductImage(prod)}
+                        alt={prod.name}
+                        className="ss-card-img"
+                        loading="lazy"
+                      />
                       {prod.temp && prod.temp !== 'None' && (
-                        <span className="ss-temp">{prod.temp}</span>
+                        <span className="ss-temp">
+                          {prod.temp === 'Ice' ? '🧊 Ice' : '🔥 Hot'}
+                        </span>
+                      )}
+                      {qtyInCart > 0 && (
+                        <span className="ss-card-qty-badge">{qtyInCart}</span>
                       )}
                     </div>
-                    <div className="ss-prod-name" style={{ marginTop: 8 }}>
-                      {prod.name}
+                    <div className="ss-card-body">
+                      <div>
+                        <div className="ss-cat-micro">{prod.category}</div>
+                        <div className="ss-prod-name">{prod.name}</div>
+                      </div>
+                      <div className="ss-card-foot">
+                        <span className="ss-price">{formatRp(prod.priceDirect)}</span>
+                        <button
+                          type="button"
+                          className="ss-add-btn"
+                          onClick={(e) => {
+                            e.stopPropagation()
+                            openProductOptions(prod)
+                          }}
+                          aria-label={`Tambah ${prod.name}`}
+                        >
+                          +
+                        </button>
+                      </div>
                     </div>
                   </div>
-                  <div className="ss-card-foot">
-                    <span className="ss-price">{formatRp(prod.priceDirect)}</span>
-                    <button
-                      className="ss-add-btn"
-                      onClick={() => openProductOptions(prod)}
-                      aria-label={`Tambah ${prod.name}`}
-                    >
-                      +
-                    </button>
-                  </div>
-                </div>
-              ))}
+                )
+              })}
             </div>
           </>
         )}
@@ -903,13 +921,31 @@ export default function SelfServiceOrderPage() {
       {selectedProd && (
         <div className="ss-modal-bg" onClick={() => setSelectedProd(null)}>
           <div className="ss-modal" onClick={(e) => e.stopPropagation()}>
-            <div className="ss-modal-head">
-              <div className="ss-modal-title">
-                {selectedProd.emoji || '☕'} {selectedProd.name}
-              </div>
-              <button className="ss-close-btn" onClick={() => setSelectedProd(null)}>
+            <div className="ss-modal-photo-wrap">
+              <img
+                src={getProductImage(selectedProd)}
+                alt={selectedProd.name}
+                className="ss-modal-photo"
+              />
+              <button
+                type="button"
+                className="ss-close-btn"
+                onClick={() => setSelectedProd(null)}
+                style={{ position: 'absolute', top: 10, right: 10 }}
+              >
                 <X size={18} />
               </button>
+              <div className="ss-modal-photo-overlay">
+                <div style={{ fontSize: 11, fontWeight: 700, opacity: 0.85, textTransform: 'uppercase' }}>
+                  {selectedProd.category}
+                </div>
+                <div style={{ fontSize: 20, fontWeight: 800 }}>
+                  {selectedProd.name}
+                </div>
+                <div style={{ fontSize: 14, fontWeight: 700, color: '#5eead4' }}>
+                  {formatRp(selectedProd.priceDirect)}
+                </div>
+              </div>
             </div>
 
             {selectedProd.temp && selectedProd.temp !== 'None' && (
