@@ -596,36 +596,80 @@ function endGame() {
   els.finalCombo.textContent = `x${state.bestCombo}`;
   els.finalBest.textContent = state.bestScore;
 
-  // Reward Voucher if player reaches >= 1500 points!
+  // Dynamic point-based reward voucher tiers (from URL ?tiers=CODE:PTS:DISC,...)
+  const urlTiersRaw = new URLSearchParams(window.location.search).get("tiers") || "";
+  let voucherTiers = [
+    { code: "BARISTA1", minPoints: 500, discount: 1000 },
+    { code: "BARISTA2", minPoints: 1000, discount: 2000 },
+    { code: "BARISTA3", minPoints: 2000, discount: 5000 },
+  ];
+  if (urlTiersRaw) {
+    const parsed = urlTiersRaw
+      .split(",")
+      .map((part) => {
+        const [code, pts, disc] = part.split(":");
+        return {
+          code: (code || "").trim().toUpperCase(),
+          minPoints: Number(pts || 0),
+          discount: Number(disc || 0),
+        };
+      })
+      .filter((t) => t.code && t.discount > 0)
+      .sort((a, b) => a.minPoints - b.minPoints);
+    if (parsed.length > 0) voucherTiers = parsed;
+  }
+
   let voucherBox = document.getElementById("voucherRewardBox");
   if (!voucherBox) {
     voucherBox = document.createElement("div");
     voucherBox.id = "voucherRewardBox";
     voucherBox.style.cssText =
-      "width:100%;padding:12px;border-radius:16px;background:rgba(16,185,129,0.12);border:2px dashed #10b981;font-size:13px;font-weight:700;color:#065f46;display:none;flex-direction:column;gap:8px;align-items:center;";
+      "width:100%;padding:12px;border-radius:14px;background:rgba(15,118,110,0.08);border:1.5px dashed #0f766e;font-size:13px;font-weight:700;color:#115e59;display:none;flex-direction:column;gap:8px;align-items:center;";
     els.restartBtn.parentElement.insertBefore(voucherBox, els.restartBtn);
   }
-  if (state.score >= 1500) {
+
+  const earnedTier = [...voucherTiers]
+    .reverse()
+    .find((t) => state.score >= t.minPoints && t.discount > 0);
+  const nextTier = voucherTiers.find((t) => state.score < t.minPoints && t.discount > 0);
+
+  if (earnedTier) {
+    const discLabel = `Rp ${earnedTier.discount.toLocaleString("id-ID")}`;
     voucherBox.style.display = "flex";
     voucherBox.innerHTML = `
-      <div>🎁 SELAMAT! Kamu dapat Voucher Diskon Rp 5.000!</div>
-      <div style="font-family:'JetBrains Mono',monospace;font-size:18px;font-weight:800;letter-spacing:0.08em;color:#047857;">BARISTA5K</div>
-      <button type="button" id="claimVoucherBtn" style="border:none;background:#10b981;color:#fff;padding:8px 14px;border-radius:999px;font-weight:800;font-size:12px;cursor:pointer;">
-        ✨ Pakai Voucher di Pesanan
+      <div>SELAMAT! Kamu dapat Voucher Diskon ${discLabel}</div>
+      <div style="font-family:'JetBrains Mono',monospace;font-size:18px;font-weight:800;letter-spacing:0.08em;color:#0f766e;">${earnedTier.code}</div>
+      ${
+        nextTier
+          ? `<div style="font-size:11px;font-weight:600;color:#4b5563;">Capai ${nextTier.minPoints.toLocaleString("id-ID")} poin untuk voucher Rp ${nextTier.discount.toLocaleString("id-ID")}</div>`
+          : ""
+      }
+      <button type="button" id="claimVoucherBtn" style="border:none;background:#0f766e;color:#fff;padding:8px 14px;border-radius:8px;font-weight:700;font-size:12px;cursor:pointer;">
+        Pakai Voucher di Pesanan
       </button>
     `;
     const btn = document.getElementById("claimVoucherBtn");
     if (btn) {
       btn.onclick = () => {
         try {
-          navigator.clipboard?.writeText("BARISTA5K");
+          navigator.clipboard?.writeText(earnedTier.code);
         } catch {
           // ignore
         }
-        window.parent?.postMessage({ type: "NAQANO_VOUCHER", code: "BARISTA5K", amount: 5000 }, "*");
-        btn.textContent = "✅ Kode BARISTA5K Disalin!";
+        window.parent?.postMessage(
+          { type: "NAQANO_VOUCHER", code: earnedTier.code, amount: earnedTier.discount },
+          "*"
+        );
+        btn.textContent = `Kode ${earnedTier.code} Dipakai!`;
       };
     }
+  } else if (nextTier) {
+    voucherBox.style.display = "flex";
+    voucherBox.innerHTML = `
+      <div style="font-size:12px;color:#4b5563;font-weight:600;">
+        Capai <strong>${nextTier.minPoints.toLocaleString("id-ID")} poin</strong> untuk dapat Voucher Diskon <strong>Rp ${nextTier.discount.toLocaleString("id-ID")}</strong>!
+      </div>
+    `;
   } else {
     voucherBox.style.display = "none";
   }

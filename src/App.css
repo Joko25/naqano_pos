@@ -18,10 +18,10 @@
   flex-shrink: 0;
   display: flex;
   flex-direction: column;
-  background: linear-gradient(180deg, var(--tosca-dark) 0%, var(--tosca) 100%);
-  box-shadow: 4px 0 24px rgba(13,148,136,0.18);
+  background: #111827;
+  border-right: 1px solid #1f2937;
   z-index: 200;
-  transition: width 0.25s cubic-bezier(0.4, 0, 0.2, 1);
+  transition: width 0.22s cubic-bezier(0.4, 0, 0.2, 1);
   overflow: hidden;
 }
 
@@ -70,15 +70,15 @@
 .nav-btn {
   display: flex;
   align-items: center;
-  gap: 12px;
-  padding: 11px 12px;
+  gap: 11px;
+  padding: 9px 12px;
   border-radius: var(--radius-md);
   border: none;
   background: transparent;
-  color: rgba(255,255,255,0.72);
+  color: #9ca3af;
   font-family: inherit;
   font-size: 13.5px;
-  font-weight: 600;
+  font-weight: 500;
   cursor: pointer;
   transition: background 0.15s, color 0.15s;
   white-space: nowrap;
@@ -86,11 +86,11 @@
   text-align: left;
   width: 100%;
 }
-.nav-btn:hover  { background: rgba(255,255,255,0.15); color: #fff; }
+.nav-btn:hover  { background: rgba(255,255,255,0.06); color: #f9fafb; }
 .nav-btn.active {
-  background: rgba(255,255,255,0.22);
-  color: #fff;
-  box-shadow: 0 2px 8px rgba(0,0,0,0.12);
+  background: #0f766e;
+  color: #ffffff;
+  font-weight: 600;
 }
 .nav-icon {
   flex-shrink: 0;
@@ -187,13 +187,13 @@
   display: none;
   align-items: center;
   justify-content: space-between;
-  height: 56px;
-  padding: 0 14px;
-  background: linear-gradient(135deg, var(--tosca-dark) 0%, var(--tosca) 100%);
+  height: 54px;
+  padding: 0 12px;
+  background: #111827;
+  border-bottom: 1px solid #1f2937;
   flex-shrink: 0;
-  gap: 12px;
+  gap: 10px;
   z-index: 100;
-  box-shadow: 0 2px 16px rgba(13,148,136,0.25);
 }
 .topbar-brand {
   display: flex;
@@ -365,13 +365,13 @@
   /* Cart drawer */
   .pos-right {
     position: fixed;
-    top: 56px;
+    top: 54px;
     left: 0; right: 0; bottom: 0;
     width: 100% !important;
     z-index: 500;
     background: var(--bg-secondary);
     transform: translateX(100%);
-    transition: transform 0.3s cubic-bezier(0.4, 0, 0.2, 1);
+    transition: transform 0.25s cubic-bezier(0.4, 0, 0.2, 1);
     border: none;
     display: flex;
     flex-direction: column;
@@ -383,35 +383,36 @@
   .mobile-cart-fab-wrap {
     position: fixed;
     bottom: 0; left: 0; right: 0;
-    padding: 16px;
-    background: linear-gradient(0deg, rgba(255,255,255,1) 40%, rgba(255,255,255,0) 100%);
+    padding: 12px 14px 14px;
+    background: linear-gradient(0deg, rgba(246,247,249,1) 55%, rgba(246,247,249,0) 100%);
     z-index: 400;
   }
   .mobile-cart-fab {
-    width: 100%; height: 54px;
-    border-radius: var(--radius-lg);
-    background: var(--tosca); color: #fff; border: none;
+    width: 100%; height: 50px;
+    border-radius: 12px;
+    background: #111827; color: #fff; border: none;
     display: flex; align-items: center; justify-content: space-between;
     padding: 0 16px;
-    box-shadow: 0 8px 24px rgba(13,148,136,0.35);
-    cursor: pointer; font-family: inherit; font-weight: 700;
+    box-shadow: 0 10px 24px rgba(17,24,39,0.22);
+    cursor: pointer; font-family: inherit; font-weight: 600; font-size: 14px;
+    font-variant-numeric: tabular-nums;
   }
   .fab-left { display: flex; align-items: center; gap: 10px; }
   .fab-badge {
-    background: #fff; color: var(--tosca);
-    font-size: 13px; font-weight: 800;
-    width: 24px; height: 24px; border-radius: 50%;
+    background: #0f766e; color: #fff;
+    font-size: 12px; font-weight: 700;
+    min-width: 24px; height: 24px; padding: 0 6px; border-radius: 999px;
     display: flex; align-items: center; justify-content: center;
   }
   .fab-right { display: flex; align-items: center; gap: 8px; }
 
   .mobile-cart-close {
     display: flex; align-items: center; gap: 8px;
-    width: 100%; padding: 12px 16px;
+    width: 100%; padding: 12px 14px;
     background: var(--bg-secondary); border: none;
     border-bottom: 1px solid var(--border);
-    color: var(--tosca-dark); font-family: inherit;
-    font-weight: 700; font-size: 14px; cursor: pointer;
+    color: var(--text-primary); font-family: inherit;
+    font-weight: 600; font-size: 13.5px; cursor: pointer;
   }
 }
 

@@ -2,12 +2,13 @@ import { useState, useEffect } from 'react'
 import {
   Image, Store, DollarSign, Building2, Smartphone,
   AlertTriangle, Save, FolderOpen, Trash2, Receipt, Percent,
-  Download, Upload, RefreshCw, Lock, Bluetooth
+  Download, Upload, RefreshCw, Lock, Bluetooth, QrCode, Printer
 } from 'lucide-react'
 import { getAllSettings, setSetting, exportDatabase, importDatabase } from '../../db'
 import { toast } from '../ui'
 import { connectBluetoothPrinter, disconnectBluetoothPrinter, getConnectedBluetoothDevice } from '../../utils/print'
 import { uploadBackupToCloud, restoreFromCloud } from '../../utils/cloudBackup'
+import { syncMenuToCloud } from '../../utils/selfService'
 import SelfServiceSettingsCard from '../SelfService/SelfServiceSettingsCard'
 import './Settings.css'
 
@@ -17,7 +18,16 @@ const FIELDS = [
   { key: 'shopPhone', label: 'No. HP / WhatsApp', placeholder: '08123456789', icon: '📞' },
 ]
 
+const SETTINGS_TABS = [
+  { id: 'shop', label: 'Toko', Icon: Store },
+  { id: 'payment', label: 'Pembayaran', Icon: Smartphone },
+  { id: 'omnichannel', label: 'Self-Service & Delivery', Icon: QrCode },
+  { id: 'printer', label: 'Printer & Kasir', Icon: Printer },
+  { id: 'data', label: 'Data & Backup', Icon: RefreshCw },
+]
+
 export default function Settings({ onLogoChange }) {
+  const [activeTab, setActiveTab] = useState('shop')
   const [form, setForm] = useState({})
   const [btDevice, setBtDevice] = useState(getConnectedBluetoothDevice())
 
@@ -50,6 +60,7 @@ export default function Settings({ onLogoChange }) {
   })()
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
+  const [syncingCloud, setSyncingCloud] = useState(false)
   const [cashiers, setCashiers] = useState([])
   const [newCashierName, setNewCashierName] = useState('')
   const [newCashierPin, setNewCashierPin] = useState('')
@@ -109,8 +120,26 @@ export default function Settings({ onLogoChange }) {
       await setSetting(k, v)
     }
     await setSetting('cashiers', JSON.stringify(cashiers))
+    // Sinkronkan info toko, QRIS & rekening bank ke halaman /order secara otomatis
+    syncMenuToCloud().catch(() => {})
     toast.success('Pengaturan disimpan')
     setSaving(false)
+  }
+
+  async function handleSyncCloud() {
+    setSyncingCloud(true)
+    try {
+      for (const [k, v] of Object.entries(form)) {
+        await setSetting(k, v)
+      }
+      await setSetting('cashiers', JSON.stringify(cashiers))
+      const res = await syncMenuToCloud()
+      toast.success(`Berhasil sinkronkan ${res.count} menu & pengaturan ke Cloud`)
+    } catch (err) {
+      toast.error(`Gagal sinkronisasi: ${err.message}`)
+    } finally {
+      setSyncingCloud(false)
+    }
   }
 
   const addCashier = async () => {
@@ -208,14 +237,44 @@ export default function Settings({ onLogoChange }) {
     <div className="settings-page">
       <div className="settings-header">
         <h2 className="page-title"><Store size={20} strokeWidth={2} /> Pengaturan</h2>
-        <button className="btn btn-amber" onClick={save} disabled={saving}>
-          <Save size={15} strokeWidth={2} /> {saving ? 'Menyimpan...' : 'Simpan'}
-        </button>
+        <div className="settings-header-actions">
+          <button
+            type="button"
+            className="btn btn-outline"
+            onClick={handleSyncCloud}
+            disabled={syncingCloud || saving}
+          >
+            <RefreshCw size={15} strokeWidth={2} className={syncingCloud ? 'animate-spin' : ''} />
+            {syncingCloud ? 'Menyinkronkan...' : 'Sync Cloud'}
+          </button>
+          <button className="btn btn-amber" onClick={save} disabled={saving || syncingCloud}>
+            <Save size={15} strokeWidth={2} /> {saving ? 'Menyimpan...' : 'Simpan'}
+          </button>
+        </div>
+      </div>
+
+      {/* Horizontal Settings Sub-Menu Tabs */}
+      <div className="settings-tabs" role="tablist">
+        {SETTINGS_TABS.map(({ id, label, Icon }) => (
+          <button
+            key={id}
+            type="button"
+            role="tab"
+            aria-selected={activeTab === id}
+            className={`settings-tab-btn ${activeTab === id ? 'active' : ''}`}
+            onClick={() => setActiveTab(id)}
+          >
+            <Icon size={15} strokeWidth={2.2} />
+            <span>{label}</span>
+          </button>
+        ))}
       </div>
 
       <div className="settings-content">
-        {/* Logo Toko */}
-        <div className="settings-section">
+        {activeTab === 'shop' && (
+          <>
+            {/* Logo Toko */}
+            <div className="settings-section">
           <div className="settings-section-title"><Image size={15} strokeWidth={2} /> Logo Toko</div>
           <div className="logo-upload-area">
             <div className="logo-preview-box">
@@ -282,9 +341,13 @@ export default function Settings({ onLogoChange }) {
             </div>
           </div>
         </div>
+          </>
+        )}
 
-        {/* Transfer */}
-        <div className="settings-section">
+        {activeTab === 'payment' && (
+          <>
+            {/* Transfer */}
+            <div className="settings-section">
           <div className="settings-section-title"><Building2 size={15} strokeWidth={2} /> Rekening Bank</div>
           <div className="settings-grid">
             <div className="input-group">
@@ -321,9 +384,15 @@ export default function Settings({ onLogoChange }) {
             </div>
           </div>
         </div>
+          </>
+        )}
 
-        {/* Printer Settings */}
-        <div className="settings-section">
+        {activeTab === 'omnichannel' && <SelfServiceSettingsCard />}
+
+        {activeTab === 'printer' && (
+          <>
+            {/* Printer Settings */}
+            <div className="settings-section">
           <div className="settings-section-title"><Receipt size={15} strokeWidth={2} /> Pengaturan Printer Struk</div>
           <div className="settings-grid">
             <div className="input-group">
@@ -446,25 +515,13 @@ export default function Settings({ onLogoChange }) {
             </div>
           )}
         </div>
+          </>
+        )}
 
-        {/* Reset */}
-        <div className="settings-section danger-zone">
-          <div className="settings-section-title" style={{ color: 'var(--red)' }}>
-            <AlertTriangle size={15} strokeWidth={2} /> Zona Bahaya
-          </div>
-          <button className="btn btn-danger" onClick={async () => {
-            if (confirm('Yakin ingin menghapus SEMUA data transaksi? Ini tidak bisa dibatalkan!')) {
-              const { db } = await import('../../db')
-              await db.transactions.clear()
-              await db.transactionItems.clear()
-              toast.success('Semua transaksi telah dihapus')
-            }
-          }}>
-            <Trash2 size={15} strokeWidth={2} /> Hapus Semua Data Transaksi
-          </button>
-        </div>
-        {/* Database: Backup & Restore */}
-        <div className="settings-section">
+        {activeTab === 'data' && (
+          <>
+            {/* Database: Backup & Restore */}
+            <div className="settings-section">
           <div className="settings-section-title"><RefreshCw size={15} strokeWidth={2} /> Database: Backup & Restore</div>
           {licenseType === 'TRIAL' ? (
             <div style={{ padding: '20px', background: 'var(--bg-hover)', borderRadius: 'var(--radius-md)', color: 'var(--text-secondary)', fontSize: 14 }}>
@@ -553,9 +610,26 @@ export default function Settings({ onLogoChange }) {
               </div>
             </>
           )}
-
-          <SelfServiceSettingsCard />
         </div>
+
+            {/* Reset */}
+            <div className="settings-section danger-zone">
+              <div className="settings-section-title" style={{ color: 'var(--red)' }}>
+                <AlertTriangle size={15} strokeWidth={2} /> Zona Bahaya
+              </div>
+              <button className="btn btn-danger" onClick={async () => {
+                if (confirm('Yakin ingin menghapus SEMUA data transaksi? Ini tidak bisa dibatalkan!')) {
+                  const { db } = await import('../../db')
+                  await db.transactions.clear()
+                  await db.transactionItems.clear()
+                  toast.success('Semua transaksi telah dihapus')
+                }
+              }}>
+                <Trash2 size={15} strokeWidth={2} /> Hapus Semua Data Transaksi
+              </button>
+            </div>
+          </>
+        )}
       </div>
     </div>
   )

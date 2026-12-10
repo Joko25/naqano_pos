@@ -1,64 +1,64 @@
 /* ============================================================
    NAQANO COFFEE POS — Global Design System
-   Tema: Tosca + Putih (Teal & White)
+   Clean Commercial POS Theme (Neutral Slate + Mature Teal)
    ============================================================ */
 
-@import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&display=swap');
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap');
 
 /* ---------- CSS Variables ---------- */
 :root {
-  /* Backgrounds — light theme */
-  --bg-primary: #f0faf9;
+  /* Backgrounds — crisp neutral workspace */
+  --bg-primary: #f6f7f9;
   --bg-secondary: #ffffff;
   --bg-card: #ffffff;
-  --bg-hover: #e6f7f5;
-  --bg-active: #ccefeb;
+  --bg-hover: #f3f4f6;
+  --bg-active: #e5e7eb;
 
-  /* Tosca / Teal — warna utama toko */
-  --amber: #0d9488;
-  --amber-light: #2dd4bf;
-  --amber-dark: #0f766e;
-  --amber-glow: rgba(13, 148, 136, 0.12);
-  --shadow-amber: 0 4px 24px rgba(13, 148, 136, 0.22);
+  /* Brand Accent — mature commercial teal */
+  --amber: #0f766e;
+  --amber-light: #14b8a6;
+  --amber-dark: #115e59;
+  --amber-glow: rgba(15, 118, 110, 0.08);
+  --shadow-amber: 0 1px 2px rgba(15, 118, 110, 0.18);
 
-  /* Tosca alias (untuk komponen yang pakai nama tosca) */
-  --tosca: #0d9488;
-  --tosca-light: #2dd4bf;
-  --tosca-dark: #0f766e;
-  --tosca-glow: rgba(13, 148, 136, 0.12);
+  /* Tosca alias */
+  --tosca: #0f766e;
+  --tosca-light: #14b8a6;
+  --tosca-dark: #115e59;
+  --tosca-glow: rgba(15, 118, 110, 0.08);
 
   /* Accent Colors */
-  --green: #16a34a;
-  --green-glow: rgba(22, 163, 74, 0.12);
-  --blue: #0284c7;
-  --blue-glow: rgba(2, 132, 199, 0.12);
+  --green: #15803d;
+  --green-glow: rgba(21, 128, 61, 0.09);
+  --blue: #0369a1;
+  --blue-glow: rgba(3, 105, 161, 0.09);
   --red: #dc2626;
-  --red-glow: rgba(220, 38, 38, 0.12);
-  --purple: #7c3aed;
+  --red-glow: rgba(220, 38, 38, 0.09);
+  --purple: #6d28d9;
 
-  /* Text */
-  --text-primary: #0f2027;
-  --text-secondary: #3d6460;
-  --text-muted: #7fa8a4;
+  /* Text — crisp neutral slate */
+  --text-primary: #111827;
+  --text-secondary: #4b5563;
+  --text-muted: #6b7280;
 
-  /* Borders */
-  --border: rgba(13, 148, 136, 0.12);
-  --border-strong: rgba(13, 148, 136, 0.25);
+  /* Borders — subtle hairline */
+  --border: #e5e7eb;
+  --border-strong: #d1d5db;
 
-  /* Radii */
-  --radius-sm: 8px;
-  --radius-md: 12px;
-  --radius-lg: 16px;
-  --radius-xl: 20px;
+  /* Radii — sharper, cleaner */
+  --radius-sm: 6px;
+  --radius-md: 8px;
+  --radius-lg: 12px;
+  --radius-xl: 16px;
   --radius-full: 9999px;
 
-  /* Shadows — lighter for white theme */
-  --shadow-sm: 0 2px 8px rgba(13, 148, 136, 0.08);
-  --shadow-md: 0 4px 20px rgba(13, 148, 136, 0.12);
-  --shadow-lg: 0 8px 40px rgba(13, 148, 136, 0.16);
+  /* Shadows — neutral & restrained */
+  --shadow-sm: 0 1px 2px rgba(16, 24, 40, 0.05);
+  --shadow-md: 0 4px 12px rgba(16, 24, 40, 0.08);
+  --shadow-lg: 0 12px 28px rgba(16, 24, 40, 0.12);
 
-  --transition: 0.18s ease;
-  --transition-slow: 0.35s ease;
+  --transition: 0.15s ease;
+  --transition-slow: 0.25s ease;
 }
 
 /* ---------- Reset ---------- */
@@ -88,25 +88,24 @@ body {
 }
 .btn:active { transform: scale(0.97); }
 
-/* Tosca primary button */
+/* Primary solid button — flat & crisp */
 .btn-amber {
-  background: linear-gradient(135deg, var(--tosca), var(--tosca-dark));
+  background: var(--tosca);
   color: #fff;
-  box-shadow: var(--shadow-amber);
+  box-shadow: var(--shadow-sm);
 }
 .btn-amber:hover {
-  background: linear-gradient(135deg, var(--tosca-light), var(--tosca));
-  box-shadow: 0 6px 28px rgba(13,148,136,0.32);
+  background: var(--tosca-dark);
 }
 
 .btn-green { background: var(--green); color: #fff; }
-.btn-green:hover { background: #15803d; box-shadow: 0 4px 20px rgba(22,163,74,0.3); }
+.btn-green:hover { background: #166534; }
 .btn-outline {
-  background: transparent;
-  border: 1.5px solid var(--border-strong);
-  color: var(--text-secondary);
+  background: #ffffff;
+  border: 1px solid var(--border-strong);
+  color: var(--text-primary);
 }
-.btn-outline:hover { border-color: var(--tosca); color: var(--tosca); background: var(--tosca-glow); }
+.btn-outline:hover { border-color: #9ca3af; background: var(--bg-hover); }
 .btn-ghost { background: var(--bg-hover); color: var(--text-secondary); }
 .btn-ghost:hover { background: var(--bg-active); color: var(--text-primary); }
 .btn-danger { background: var(--red); color: #fff; }

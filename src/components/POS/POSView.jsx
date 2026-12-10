@@ -3,6 +3,7 @@ import { Search, X } from 'lucide-react'
 import { db } from '../../db'
 import { useCartStore } from '../../store/cartStore'
 import { formatRp } from '../../utils/format'
+import { getProductImage } from '../../utils/menuImages'
 import {
   GoFoodLogo,
   GrabFoodLogo,
@@ -145,34 +146,51 @@ export default function POSView() {
       <div className="product-grid">
         {filtered.length === 0 ? (
           <div className="no-products">
-            <span>🕳️</span>
             <span>Produk tidak ditemukan</span>
           </div>
         ) : (
           filtered.map(product => {
             const price = orderType === 'online' ? product.priceOnline : product.priceDirect
+            const imgSrc = getProductImage(product)
 
             return (
-              <button
+              <div
                 key={product.id}
+                role="button"
+                tabIndex={0}
                 className="product-card"
                 onClick={() => handleAddItem(product)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault()
+                    handleAddItem(product)
+                  }
+                }}
               >
-                <div className="product-emoji">{product.emoji || '☕'}</div>
-                <div className="product-info">
-                  <div className="product-name">
-                    {product.name}
-                    {product.temp && product.temp !== 'None' && (
-                      <span className={`card-temp-tag ${product.temp.toLowerCase()}`}>{product.temp}</span>
-                    )}
-                  </div>
-                  <div className="product-price">{formatRp(price)}</div>
-                  {orderType === 'online' && product.priceDirect !== product.priceOnline && (
-                    <div className="product-price-original">{formatRp(product.priceDirect)}</div>
+                <div className="product-thumb-wrap">
+                  <img
+                    src={imgSrc}
+                    alt={product.name}
+                    className="product-thumb"
+                    loading="lazy"
+                  />
+                  {product.temp && product.temp !== 'None' && (
+                    <span className={`card-temp-tag ${product.temp.toLowerCase()}`}>{product.temp}</span>
                   )}
                 </div>
-                <div className="product-add-btn">+</div>
-              </button>
+                <div className="product-info">
+                  <div className="product-name">{product.name}</div>
+                  <div className="product-price-row">
+                    <div>
+                      <div className="product-price">{formatRp(price)}</div>
+                      {orderType === 'online' && product.priceDirect !== product.priceOnline && (
+                        <div className="product-price-original">{formatRp(product.priceDirect)}</div>
+                      )}
+                    </div>
+                    <span className="product-add-btn">+</span>
+                  </div>
+                </div>
+              </div>
             )
           })
         )}

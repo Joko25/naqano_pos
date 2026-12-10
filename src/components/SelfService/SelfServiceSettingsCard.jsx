@@ -10,11 +10,15 @@ import {
   Truck,
   Lock,
   Copy,
+  CheckCircle2,
 } from 'lucide-react'
 import { getAllSettings, setSetting } from '../../db'
 import {
+  DEFAULT_GAME_VOUCHER_MIN_SPEND,
+  DEFAULT_GAME_VOUCHER_TIERS,
   getLicenseFeatureFlags,
   getStoreCode,
+  parseGameVoucherTiers,
   syncMenuToCloud,
 } from '../../utils/selfService'
 import { toast } from '../ui'
@@ -34,14 +38,40 @@ export default function SelfServiceSettingsCard() {
   const [freeRadiusKm, setFreeRadiusKm] = useState('3')
   const [deliveryFee, setDeliveryFee] = useState('8000')
   const [maxDeliveryKm, setMaxDeliveryKm] = useState('10')
+  const [voucherTiers, setVoucherTiers] = useState(DEFAULT_GAME_VOUCHER_TIERS)
+  const [voucherMinSpend, setVoucherMinSpend] = useState(String(DEFAULT_GAME_VOUCHER_MIN_SPEND))
+
+  const [copiedBio, setCopiedBio] = useState(false)
 
   const storeCode = getStoreCode()
   const baseUrl = window.location.origin
   const orderUrl = `${baseUrl}/order?meja=${encodeURIComponent(
     tableInput || '01'
   )}&store=${encodeURIComponent(storeCode)}`
-  const bioDeliveryUrl = `${baseUrl}/order?store=${encodeURIComponent(storeCode)}`
+  const bioDeliveryUrl = `${baseUrl}/order?store=${encodeURIComponent(storeCode)}&mode=delivery`
   const gameUrl = `${baseUrl}/game`
+
+  async function copyBioLink() {
+    try {
+      if (navigator.clipboard && window.isSecureContext) {
+        await navigator.clipboard.writeText(bioDeliveryUrl)
+      } else {
+        const ta = document.createElement('textarea')
+        ta.value = bioDeliveryUrl
+        ta.style.position = 'fixed'
+        ta.style.opacity = '0'
+        document.body.appendChild(ta)
+        ta.select()
+        document.execCommand('copy')
+        document.body.removeChild(ta)
+      }
+      setCopiedBio(true)
+      toast.success('Link Bio IG Delivery berhasil disalin')
+      setTimeout(() => setCopiedBio(false), 2000)
+    } catch {
+      toast.error('Gagal menyalin link, silakan salin manual dari kotak link')
+    }
+  }
 
   useEffect(() => {
     getAllSettings().then((s) => {
@@ -52,6 +82,8 @@ export default function SelfServiceSettingsCard() {
       if (s.freeDeliveryRadiusKm !== undefined) setFreeRadiusKm(String(s.freeDeliveryRadiusKm))
       if (s.deliveryFee !== undefined) setDeliveryFee(String(s.deliveryFee))
       if (s.maxDeliveryKm !== undefined) setMaxDeliveryKm(String(s.maxDeliveryKm))
+      if (s.gameVoucherTiers) setVoucherTiers(parseGameVoucherTiers(s.gameVoucherTiers))
+      if (s.gameVoucherMinSpend !== undefined) setVoucherMinSpend(String(s.gameVoucherMinSpend))
     })
   }, [])
 
@@ -76,7 +108,7 @@ export default function SelfServiceSettingsCard() {
         setShopLat(pos.coords.latitude.toFixed(6))
         setShopLng(pos.coords.longitude.toFixed(6))
         setGpsLoading(false)
-        toast.success('Koordinat GPS toko berhasil diambil! Jangan lupa klik Simpan & Sinkronkan.')
+        toast.success('Koordinat GPS toko berhasil diambil! Klik Simpan & Sinkronkan.')
       },
       () => {
         setGpsLoading(false)
@@ -97,9 +129,11 @@ export default function SelfServiceSettingsCard() {
         setSetting('freeDeliveryRadiusKm', Number(freeRadiusKm || 3)),
         setSetting('deliveryFee', Number(deliveryFee || 0)),
         setSetting('maxDeliveryKm', Number(maxDeliveryKm || 10)),
+        setSetting('gameVoucherTiers', JSON.stringify(parseGameVoucherTiers(voucherTiers))),
+        setSetting('gameVoucherMinSpend', Number(voucherMinSpend || 0)),
       ])
       const res = await syncMenuToCloud()
-      toast.success(`Berhasil simpan config Delivery & sinkronkan ${res.count} menu ke Cloud! ☁️`)
+      toast.success(`Berhasil simpan config & sinkronkan ${res.count} menu ke Cloud! ☁️`)
     } catch (err) {
       toast.error(
         `Gagal sinkronisasi: ${err.message}. Pastikan SQL supabase/self_service_schema.sql sudah dijalankan.`
@@ -117,222 +151,307 @@ export default function SelfServiceSettingsCard() {
     a.click()
   }
 
-  return (
-    <div className="settings-section" style={{ marginTop: 20 }}>
-      <h3
-        className="settings-section-title"
-        style={{ display: 'flex', alignItems: 'center', gap: 8 }}
-      >
-        <QrCode size={18} /> Omnichannel: Self-Service QR, Delivery & Mini Game
-      </h3>
+  if (!flags.enableSelfService) {
+    return (
+      <div className="settings-section" style={{ border: '1.5px dashed #f59e0b', background: '#fffbeb' }}>
+        <div className="settings-section-title" style={{ color: '#b45309' }}>
+          <Lock size={16} /> Fitur Khusus Paket PRO (Lisensi Saat Ini: {flags.tier})
+        </div>
+        <p style={{ fontSize: 13, color: '#78350f', lineHeight: 1.55 }}>
+          Upgrade lisensi BestariPOS ke paket <strong>PRO</strong> untuk mengaktifkan
+          QR Self-Service Meja, Pesan Antar Delivery (0% Komisi), dan Mini Game Loyalty.
+        </p>
+      </div>
+    )
+  }
 
-      {!flags.enableSelfService ? (
-        <div
-          className="db-card"
-          style={{ marginTop: 12, border: '1.5px dashed #f59e0b', background: '#fffbeb' }}
-        >
-          <div className="db-info">
-            <strong style={{ display: 'flex', alignItems: 'center', gap: 6, color: '#b45309' }}>
-              <Lock size={15} /> Fitur Khusus Paket PRO (Lisensi Saat Ini: {flags.tier})
-            </strong>
-            <p>
-              Upgrade lisensi BestariPOS ke paket <strong>PRO</strong> untuk mengaktifkan
-              QR Self-Service Meja, Pesan Antar Delivery (0% Komisi), dan Mini Game Loyalty.
-            </p>
+  return (
+    <div className="omni-settings-stack">
+      {/* Card 1: Delivery, Ongkir & Mini Game */}
+      <div className="settings-section omni-card">
+        <div className="omni-card-head">
+          <div className="omni-icon-badge">
+            <Truck size={18} />
+          </div>
+          <div>
+            <div className="omni-card-title">Pengaturan Delivery, Ongkir &amp; Mini Game</div>
+            <div className="omni-card-sub">
+              Atur radius gratis ongkir, tarif pengantaran, dan koordinat GPS kafe.
+            </div>
           </div>
         </div>
-      ) : (
-        <div className="db-card-grid" style={{ marginTop: 12 }}>
-          {/* Delivery & Ongkir Config Card */}
+
+        {/* Modern Toggle Cards */}
+        <div className="omni-toggle-grid">
+          <label className={`omni-toggle-card ${deliveryEnabled ? 'active' : ''}`}>
+            <div>
+              <div className="omni-toggle-title">Mode Delivery</div>
+              <div className="omni-toggle-desc">Terima pesan antar langsung dari link bio IG</div>
+            </div>
+            <input
+              type="checkbox"
+              checked={deliveryEnabled}
+              onChange={(e) => setDeliveryEnabled(e.target.checked)}
+              className="omni-checkbox"
+            />
+          </label>
+
+          <label className={`omni-toggle-card ${gameEnabled ? 'active' : ''}`}>
+            <div>
+              <div className="omni-toggle-title">Mini Game &amp; Voucher</div>
+              <div className="omni-toggle-desc">Barista Rush &amp; reward voucher Rp 5.000</div>
+            </div>
+            <input
+              type="checkbox"
+              checked={gameEnabled}
+              onChange={(e) => setGameEnabled(e.target.checked)}
+              className="omni-checkbox"
+            />
+          </label>
+        </div>
+
+        {/* 3-Column Ongkir & Radius Inputs */}
+        <div className="omni-fields-grid">
+          <div className="input-group">
+            <label className="input-label">Gratis Ongkir &lt; (KM)</label>
+            <input
+              className="input"
+              type="number"
+              step="0.5"
+              min="0"
+              value={freeRadiusKm}
+              onChange={(e) => setFreeRadiusKm(e.target.value)}
+            />
+          </div>
+          <div className="input-group">
+            <label className="input-label">Ongkir Luar Radius (Rp)</label>
+            <input
+              className="input"
+              type="number"
+              step="1000"
+              min="0"
+              value={deliveryFee}
+              onChange={(e) => setDeliveryFee(e.target.value)}
+            />
+          </div>
+          <div className="input-group">
+            <label className="input-label">Maks. Jarak Delivery (KM)</label>
+            <input
+              className="input"
+              type="number"
+              step="1"
+              min="1"
+              value={maxDeliveryKm}
+              onChange={(e) => setMaxDeliveryKm(e.target.value)}
+            />
+          </div>
+        </div>
+
+        {/* Configurable Point-Based Game Voucher Tiers */}
+        {gameEnabled && (
           <div
-            className="db-card"
-            style={{ flexDirection: 'column', alignItems: 'flex-start', gap: 12 }}
+            style={{
+              border: '1px solid var(--border)',
+              borderRadius: 'var(--radius-md)',
+              padding: 14,
+              background: 'var(--bg-primary)',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: 12,
+            }}
           >
-            <div className="db-info" style={{ width: '100%' }}>
-              <strong style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                <Truck size={16} /> 1. Pengaturan Delivery, Ongkir & Mini Game
-              </strong>
-              <p>
-                Atur radius <strong>Gratis Ongkir</strong> (default &lt; 3 km), tarif flat di luar radius,
-                dan koordinat GPS kafe agar jarak customer terhitung otomatis.
-              </p>
-            </div>
-
-            <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap', fontSize: 13, fontWeight: 700 }}>
-              <label style={{ display: 'flex', alignItems: 'center', gap: 6, cursor: 'pointer' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
+              <div>
+                <div style={{ fontSize: 13, fontWeight: 700, color: 'var(--text-primary)' }}>
+                  Skema Voucher Reward Game (Sesuai Poin)
+                </div>
+                <div style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>
+                  Atur target poin dan nominal diskon (isi 0 jika tier tidak dipakai).
+                </div>
+              </div>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                <label className="input-label" style={{ margin: 0 }}>Min. Belanja (Rp)</label>
                 <input
-                  type="checkbox"
-                  checked={deliveryEnabled}
-                  onChange={(e) => setDeliveryEnabled(e.target.checked)}
-                />
-                Aktifkan Mode Delivery 🛵
-              </label>
-              <label style={{ display: 'flex', alignItems: 'center', gap: 6, cursor: 'pointer' }}>
-                <input
-                  type="checkbox"
-                  checked={gameEnabled}
-                  onChange={(e) => setGameEnabled(e.target.checked)}
-                />
-                Aktifkan Mini Game + Voucher 🎮
-              </label>
-            </div>
-
-            <div
-              style={{
-                display: 'grid',
-                gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))',
-                gap: 10,
-                width: '100%',
-              }}
-            >
-              <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12, fontWeight: 700 }}>
-                Gratis Ongkir &lt; (KM)
-                <input
-                  type="number"
-                  step="0.5"
-                  min="0"
-                  value={freeRadiusKm}
-                  onChange={(e) => setFreeRadiusKm(e.target.value)}
-                  style={{ padding: '8px 10px', borderRadius: 10, border: '1.5px solid #cbd5e1' }}
-                />
-              </label>
-              <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12, fontWeight: 700 }}>
-                Ongkir Luar Radius (Rp)
-                <input
+                  className="input"
                   type="number"
                   step="1000"
                   min="0"
-                  value={deliveryFee}
-                  onChange={(e) => setDeliveryFee(e.target.value)}
-                  style={{ padding: '8px 10px', borderRadius: 10, border: '1.5px solid #cbd5e1' }}
+                  value={voucherMinSpend}
+                  onChange={(e) => setVoucherMinSpend(e.target.value)}
+                  style={{ width: 110, padding: '6px 10px', fontSize: 13 }}
                 />
-              </label>
-              <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12, fontWeight: 700 }}>
-                Maks. Jarak Delivery (KM)
-                <input
-                  type="number"
-                  step="1"
-                  min="1"
-                  value={maxDeliveryKm}
-                  onChange={(e) => setMaxDeliveryKm(e.target.value)}
-                  style={{ padding: '8px 10px', borderRadius: 10, border: '1.5px solid #cbd5e1' }}
-                />
-              </label>
+              </div>
             </div>
 
-            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center', width: '100%' }}>
-              <button
-                type="button"
-                className="btn btn-outline"
-                disabled={gpsLoading}
-                onClick={handleCaptureShopGps}
-                style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}
-              >
-                <MapPin size={15} />
-                {gpsLoading
-                  ? 'Mengambil GPS...'
-                  : shopLat && shopLng
-                  ? `📍 GPS Toko (${shopLat}, ${shopLng})`
-                  : '📍 Ambil Koordinat GPS Toko'}
-              </button>
-
-              <button
-                type="button"
-                className="btn btn-amber"
-                disabled={syncing}
-                onClick={handleSaveAndSync}
-                style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}
-              >
-                <RefreshCw size={15} className={syncing ? 'animate-spin' : ''} />
-                {syncing ? 'Menyimpan & Sinkronkan...' : 'Simpan & Sinkronkan Menu ke Cloud'}
-              </button>
+            <div className="omni-fields-grid">
+              {voucherTiers.map((tier, idx) => (
+                <div
+                  key={tier.code}
+                  style={{
+                    background: '#ffffff',
+                    border: '1px solid var(--border)',
+                    borderRadius: 'var(--radius-md)',
+                    padding: 10,
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: 8,
+                  }}
+                >
+                  <div style={{ fontSize: 12, fontWeight: 700, color: 'var(--text-primary)' }}>
+                    Tier {idx + 1} • <span style={{ color: 'var(--tosca)' }}>{tier.code}</span>
+                  </div>
+                  <div className="input-group">
+                    <label className="input-label">Min. Poin</label>
+                    <input
+                      className="input"
+                      type="number"
+                      step="100"
+                      min="0"
+                      value={tier.minPoints}
+                      onChange={(e) => {
+                        const val = Number(e.target.value || 0)
+                        setVoucherTiers((prev) =>
+                          prev.map((t, i) => (i === idx ? { ...t, minPoints: val } : t))
+                        )
+                      }}
+                    />
+                  </div>
+                  <div className="input-group">
+                    <label className="input-label">Diskon (Rp)</label>
+                    <input
+                      className="input"
+                      type="number"
+                      step="500"
+                      min="0"
+                      value={tier.discount}
+                      onChange={(e) => {
+                        const val = Number(e.target.value || 0)
+                        setVoucherTiers((prev) =>
+                          prev.map((t, i) => (i === idx ? { ...t, discount: val } : t))
+                        )
+                      }}
+                    />
+                  </div>
+                </div>
+              ))}
             </div>
           </div>
+        )}
 
-          {/* QR Meja & Link Bio IG Delivery */}
-          <div
-            className="db-card"
-            style={{ alignItems: 'flex-start', flexDirection: 'column', gap: 12 }}
+        {/* Live Summary & GPS Status Pill */}
+        <div className="omni-status-strip">
+          <span>
+            Skema aktif: <strong>Gratis Ongkir &lt; {freeRadiusKm || 0} km</strong> • Luar radius{' '}
+            <strong>Rp {Number(deliveryFee || 0).toLocaleString('id-ID')}</strong> (maks. {maxDeliveryKm || 10} km)
+          </span>
+          {shopLat && shopLng ? (
+            <span className="omni-gps-pill ok">
+              <CheckCircle2 size={13} /> GPS Terpasang ({shopLat}, {shopLng})
+            </span>
+          ) : (
+            <span className="omni-gps-pill warn">
+              <MapPin size={13} /> GPS Toko belum diset
+            </span>
+          )}
+        </div>
+
+        {/* Uniform Equal-Width Action Buttons */}
+        <div className="omni-btn-grid">
+          <button
+            type="button"
+            className="btn btn-outline omni-btn"
+            disabled={gpsLoading}
+            onClick={handleCaptureShopGps}
           >
-            <div className="db-info" style={{ width: '100%' }}>
-              <strong>2. Link Bio IG (Delivery) & Generator QR Meja</strong>
-              <p>
-                Pasang link Delivery di bio Instagram, atau cetak QR khusus per meja untuk Dine-In.
-              </p>
-            </div>
+            <MapPin size={15} />
+            {gpsLoading ? 'Mengambil GPS...' : 'Ambil Koordinat GPS Toko'}
+          </button>
 
-            <div
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'space-between',
-                gap: 8,
-                padding: '8px 12px',
-                borderRadius: 12,
-                background: '#f0fdfa',
-                border: '1px solid #99f6e4',
-                width: '100%',
-                fontSize: 12,
-                flexWrap: 'wrap',
-              }}
-            >
-              <span style={{ wordBreak: 'break-all' }}>
-                <strong>🛵 Link Bio IG Delivery:</strong> <code>{bioDeliveryUrl}</code>
-              </span>
-              <button
-                type="button"
-                className="btn btn-outline btn-sm"
-                onClick={() => {
-                  navigator.clipboard?.writeText(bioDeliveryUrl)
-                  toast.success('Link Delivery disalin! Tinggal tempel di bio IG.')
-                }}
-                style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}
-              >
-                <Copy size={13} /> Salin Link
-              </button>
-            </div>
+          <button
+            type="button"
+            className="btn btn-amber omni-btn"
+            disabled={syncing}
+            onClick={handleSaveAndSync}
+          >
+            <RefreshCw size={15} className={syncing ? 'animate-spin' : ''} />
+            {syncing ? 'Menyimpan...' : 'Simpan & Sinkronkan Cloud'}
+          </button>
+        </div>
+      </div>
 
-            <div
-              style={{
-                display: 'flex',
-                gap: 10,
-                width: '100%',
-                flexWrap: 'wrap',
-                alignItems: 'center',
-              }}
-            >
+      {/* Card 2: Link Bio IG & Generator QR Meja */}
+      <div className="settings-section omni-card">
+        <div className="omni-card-head">
+          <div className="omni-icon-badge">
+            <QrCode size={18} />
+          </div>
+          <div>
+            <div className="omni-card-title">Link Bio IG (Delivery) &amp; Generator QR Meja</div>
+            <div className="omni-card-sub">
+              Bagikan link di Instagram atau cetak QR untuk ditempel di meja pelanggan.
+            </div>
+          </div>
+        </div>
+
+        <div className="omni-qr-layout">
+          {qrDataUrl && (
+            <div className="omni-qr-preview">
+              <img src={qrDataUrl} alt={`QR Meja ${tableInput}`} />
+              <span className="omni-qr-tag">Meja {tableInput || '01'}</span>
+            </div>
+          )}
+
+          <div className="omni-qr-controls">
+            <div className="input-group">
+              <label className="input-label">Nomor Meja untuk QR</label>
               <input
+                className="input"
                 type="text"
                 value={tableInput}
                 onChange={(e) => setTableInput(e.target.value)}
-                placeholder="Nomor Meja (mis. 01)"
-                style={{
-                  padding: '9px 12px',
-                  borderRadius: 10,
-                  border: '1.5px solid rgba(148,163,184,0.4)',
-                  fontSize: 14,
-                  minWidth: 140,
-                }}
+                placeholder="Contoh: 01, 02, Takeaway"
               />
+            </div>
+
+            <div className="omni-link-box">
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                <span className="omni-link-label">Link Bio IG Delivery (Store: {storeCode})</span>
+                <button
+                  type="button"
+                  className="btn btn-outline btn-sm"
+                  onClick={copyBioLink}
+                  style={{ padding: '4px 10px', fontSize: 11.5 }}
+                >
+                  {copiedBio ? <CheckCircle2 size={13} /> : <Copy size={13} />}
+                  {copiedBio ? 'Tersalin' : 'Salin'}
+                </button>
+              </div>
+              <code>{bioDeliveryUrl}</code>
+            </div>
+
+            {/* Uniform 2x2 Equal-Width Buttons */}
+            <div className="omni-btn-grid">
               <button
                 type="button"
-                className="btn btn-outline"
+                className="btn btn-amber omni-btn"
                 onClick={handleDownloadQr}
-                style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}
               >
                 <Download size={15} /> Unduh QR PNG
+              </button>
+              <button
+                type="button"
+                className="btn btn-outline omni-btn"
+                onClick={copyBioLink}
+              >
+                {copiedBio ? <CheckCircle2 size={15} /> : <Copy size={15} />}
+                {copiedBio ? 'Link Tersalin' : 'Salin Link Bio IG'}
               </button>
               <a
                 href={orderUrl}
                 target="_blank"
                 rel="noreferrer"
-                className="btn btn-outline"
-                style={{
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: 6,
-                  textDecoration: 'none',
-                }}
+                className="btn btn-outline omni-btn"
+                style={{ textDecoration: 'none' }}
               >
                 <ExternalLink size={15} /> Test /order
               </a>
@@ -340,47 +459,15 @@ export default function SelfServiceSettingsCard() {
                 href={gameUrl}
                 target="_blank"
                 rel="noreferrer"
-                className="btn btn-outline"
-                style={{
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: 6,
-                  textDecoration: 'none',
-                }}
+                className="btn btn-outline omni-btn"
+                style={{ textDecoration: 'none' }}
               >
                 <Gamepad2 size={15} /> Test /game
               </a>
             </div>
-
-            {qrDataUrl && (
-              <div
-                style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: 14,
-                  padding: 12,
-                  borderRadius: 14,
-                  background: '#f8fafc',
-                  border: '1px solid #e2e8f0',
-                  width: '100%',
-                }}
-              >
-                <img
-                  src={qrDataUrl}
-                  alt={`QR Meja ${tableInput}`}
-                  style={{ width: 96, height: 96, borderRadius: 10, background: '#fff' }}
-                />
-                <div style={{ fontSize: 12, color: '#475569', wordBreak: 'break-all' }}>
-                  <div style={{ fontWeight: 800, color: '#083344', marginBottom: 4 }}>
-                    Meja {tableInput || '01'} • Store: {storeCode}
-                  </div>
-                  <code>{orderUrl}</code>
-                </div>
-              </div>
-            )}
           </div>
         </div>
-      )}
+      </div>
     </div>
   )
 }

@@ -1,6 +1,7 @@
 .settings-page { display: flex; flex-direction: column; height: 100%; overflow: hidden; }
-.settings-header { display: flex; align-items: center; justify-content: space-between; padding: 18px 20px 12px; flex-shrink: 0; }
-.settings-content { flex: 1; overflow-y: auto; padding: 0 20px 30px; display: flex; flex-direction: column; gap: 20px; }
+.settings-header { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 18px 20px 12px; flex-shrink: 0; }
+.settings-header-actions { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
+.settings-content { flex: 1; overflow-y: auto; padding: 0 20px 36px; display: flex; flex-direction: column; gap: 16px; }
 
 .settings-section { background: var(--bg-card); border: 1px solid var(--border); border-radius: var(--radius-lg); padding: 20px; box-shadow: var(--shadow-sm); }
 .settings-section-title { font-size: 13px; font-weight: 700; margin-bottom: 16px; display: flex; align-items: center; gap: 7px; color: var(--tosca-dark); }
@@ -81,3 +82,309 @@
   .db-controls { grid-template-columns: 1fr; }
 }
 
+
+/* Settings Sub-Menu Tabs — clean backoffice underline/pill bar */
+.settings-tabs {
+  display: flex;
+  gap: 6px;
+  overflow-x: auto;
+  padding: 0 20px 12px;
+  margin-bottom: 16px;
+  border-bottom: 1px solid var(--border);
+  flex-shrink: 0;
+  scrollbar-width: none;
+}
+
+.settings-tabs::-webkit-scrollbar {
+  display: none;
+}
+
+.settings-tab-btn {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 8px 14px;
+  border-radius: var(--radius-md);
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-secondary);
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.settings-tab-btn:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+.settings-tab-btn.active {
+  background: #111827;
+  border-color: #111827;
+  color: #ffffff;
+}
+
+/* Omnichannel Delivery & QR Settings Cards */
+.omni-settings-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.omni-card {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.omni-card-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.omni-icon-badge {
+  width: 38px;
+  height: 38px;
+  border-radius: var(--radius-md);
+  background: var(--bg-hover);
+  border: 1px solid var(--border);
+  color: var(--text-primary);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.omni-card-title {
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.omni-card-sub {
+  font-size: 12px;
+  color: var(--text-muted);
+  margin-top: 2px;
+}
+
+.omni-toggle-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
+  gap: 10px;
+}
+
+.omni-toggle-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 14px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border);
+  background: #ffffff;
+  cursor: pointer;
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+
+.omni-toggle-card:hover {
+  border-color: var(--border-strong);
+}
+
+.omni-toggle-card.active {
+  border-color: var(--tosca);
+  background: var(--tosca-glow);
+}
+
+.omni-toggle-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.omni-toggle-desc {
+  font-size: 11.5px;
+  color: var(--text-muted);
+  margin-top: 2px;
+}
+
+.omni-checkbox {
+  width: 17px;
+  height: 17px;
+  accent-color: var(--tosca);
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.omni-fields-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+  gap: 12px;
+}
+
+.omni-status-strip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 10px 14px;
+  border-radius: var(--radius-md);
+  background: var(--bg-primary);
+  border: 1px solid var(--border);
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.omni-gps-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11px;
+  font-weight: 800;
+  padding: 4px 10px;
+  border-radius: 999px;
+}
+
+.omni-gps-pill.ok {
+  background: #d1fae5;
+  color: #047857;
+}
+
+.omni-gps-pill.warn {
+  background: #fef3c7;
+  color: #b45309;
+}
+
+.omni-btn-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 10px;
+  width: 100%;
+}
+
+.omni-btn {
+  width: 100%;
+  justify-content: center;
+  min-height: 42px;
+  font-size: 13px;
+}
+
+.omni-qr-layout {
+  display: grid;
+  grid-template-columns: 164px 1fr;
+  gap: 16px;
+  align-items: start;
+}
+
+.omni-qr-preview {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding: 12px;
+  border-radius: 16px;
+  background: #ffffff;
+  border: 1.5px solid var(--border-strong);
+  box-shadow: var(--shadow-sm);
+}
+
+.omni-qr-preview img {
+  width: 136px;
+  height: 136px;
+  display: block;
+}
+
+.omni-qr-tag {
+  font-size: 12px;
+  font-weight: 800;
+  color: var(--tosca-dark);
+  background: var(--bg-hover);
+  padding: 3px 12px;
+  border-radius: 999px;
+}
+
+.omni-qr-controls {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.omni-link-box {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: var(--bg-primary);
+  border: 1px solid var(--border-strong);
+  font-size: 12px;
+  word-break: break-all;
+}
+
+.omni-link-label {
+  font-weight: 800;
+  color: var(--tosca-dark);
+}
+
+@media (max-width: 640px) {
+  .settings-header {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 10px;
+    padding: 14px 14px 10px;
+  }
+  .settings-header-actions {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 8px;
+    width: 100%;
+  }
+  .settings-header-actions .btn {
+    width: 100%;
+    padding: 9px 10px;
+    font-size: 13px;
+  }
+  .settings-tabs {
+    padding: 0 14px 10px;
+    margin-bottom: 12px;
+    gap: 6px;
+  }
+  .settings-tab-btn {
+    padding: 7px 12px;
+    font-size: 12.5px;
+  }
+  .settings-content {
+    padding: 0 14px 80px;
+    gap: 14px;
+  }
+  .settings-section {
+    padding: 14px;
+  }
+  .logo-upload-area {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 12px;
+  }
+  .omni-toggle-grid,
+  .omni-fields-grid {
+    grid-template-columns: 1fr;
+  }
+  .omni-status-strip {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+  .omni-qr-layout {
+    grid-template-columns: 1fr;
+  }
+  .omni-qr-preview {
+    max-width: 200px;
+    margin: 0 auto;
+  }
+  .omni-btn-grid {
+    grid-template-columns: 1fr;
+  }
+}

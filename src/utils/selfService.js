@@ -78,19 +78,80 @@ export function computeDeliveryFee(distanceKm, menuConfig) {
   }
 }
 
+export const DEFAULT_GAME_VOUCHER_TIERS = [
+  { code: 'BARISTA1', minPoints: 500, discount: 1000 },
+  { code: 'BARISTA2', minPoints: 1000, discount: 2000 },
+  { code: 'BARISTA3', minPoints: 2000, discount: 5000 },
+]
+
+export const DEFAULT_GAME_VOUCHER_MIN_SPEND = 15000
+
+export function parseGameVoucherTiers(raw) {
+  try {
+    const arr = typeof raw === 'string' ? JSON.parse(raw) : raw
+    if (Array.isArray(arr) && arr.length > 0) {
+      return arr
+        .map((t, idx) => ({
+          code: String(t.code || `BARISTA${idx + 1}`).trim().toUpperCase(),
+          minPoints: Math.max(0, Number(t.minPoints || 0)),
+          discount: Math.max(0, Number(t.discount || 0)),
+        }))
+        .sort((a, b) => a.minPoints - b.minPoints)
+    }
+  } catch {
+    // ignore
+  }
+  return DEFAULT_GAME_VOUCHER_TIERS
+}
+
 /**
- * Built-in + Cloud voucher validation
+ * Built-in + Store Game Tier + Cloud voucher validation
  */
-export async function validateVoucherCode(storeCode, rawCode, subtotal) {
+export async function validateVoucherCode(
+  storeCode,
+  rawCode,
+  subtotal,
+  gameTiers = DEFAULT_GAME_VOUCHER_TIERS,
+  gameMinSpend = DEFAULT_GAME_VOUCHER_MIN_SPEND
+) {
   const code = (rawCode || '').trim().toUpperCase()
   if (!code) return { valid: false, message: 'Masukkan kode voucher' }
 
-  // Built-in Barista Rush game reward voucher
-  if (code === 'BARISTA5K') {
-    if (subtotal < 15000) {
-      return { valid: false, message: 'Minimal belanja Rp 15.000 untuk voucher BARISTA5K' }
+  const tiers = parseGameVoucherTiers(gameTiers)
+  const minSpend = Math.max(0, Number(gameMinSpend ?? DEFAULT_GAME_VOUCHER_MIN_SPEND))
+  const matchedTier = tiers.find((t) => t.code === code && t.discount > 0)
+
+  if (matchedTier) {
+    if (subtotal < minSpend) {
+      return {
+        valid: false,
+        message: `Minimal belanja Rp ${minSpend.toLocaleString('id-ID')} untuk voucher ${code}`,
+      }
     }
-    return { valid: true, code, discount: 5000, label: 'Reward Barista Rush (-Rp 5.000)' }
+    return {
+      valid: true,
+      code,
+      discount: Math.min(matchedTier.discount, subtotal),
+      label: `Reward Game ${code} (-Rp ${matchedTier.discount.toLocaleString('id-ID')})`,
+    }
+  }
+
+  // Backward-compatible legacy BARISTA5K code
+  if (code === 'BARISTA5K') {
+    if (subtotal < minSpend) {
+      return {
+        valid: false,
+        message: `Minimal belanja Rp ${minSpend.toLocaleString('id-ID')} untuk voucher BARISTA5K`,
+      }
+    }
+    const highest = tiers.filter((t) => t.discount > 0).slice(-1)[0]
+    const legacyDiscount = highest ? highest.discount : 5000
+    return {
+      valid: true,
+      code,
+      discount: Math.min(legacyDiscount, subtotal),
+      label: `Reward Barista Rush (-Rp ${legacyDiscount.toLocaleString('id-ID')})`,
+    }
   }
 
   try {
@@ -178,6 +239,22 @@ export async function syncMenuToCloud() {
   const activeProducts = products.filter((p) => p.isActive !== 0)
   const activeAddons = addons.filter((a) => a.isActive !== 0)
 
+  const gameTiers = parseGameVoucherTiers(settings.gameVoucherTiers)
+  const gameMinSpend = Math.max(0, Number(settings.gameVoucherMinSpend ?? DEFAULT_GAME_VOUCHER_MIN_SPEND))
+  const storeConfigEntry = {
+    id: '__store_config__',
+    isConfig: true,
+    bankName: (settings.bankName || '').trim(),
+    bankAccount: (settings.bankAccount || '').trim(),
+    bankHolder: (settings.bankHolder || '').trim(),
+    gameVoucherTiers: gameTiers,
+    gameVoucherMinSpend: gameMinSpend,
+  }
+  const addonsWithConfig = [
+    ...activeAddons.filter((a) => !a?.isConfig),
+    storeConfigEntry,
+  ]
+
   const payload = {
     store_code: storeCode,
     shop_name: settings.shopName || 'NAQANO Coffee',
@@ -193,8 +270,23 @@ export async function syncMenuToCloud() {
     max_delivery_km: Number(settings.maxDeliveryKm ?? 10),
     categories,
     products: activeProducts,
-    addons: activeAddons,
+    addons: addonsWithConfig,
     updated_at: new Date().toISOString(),
+  }
+
+  // Best-effort sync game tier vouchers into `vouchers` table (using only existing schema columns)
+  try {
+    const voucherRows = gameTiers.map((t) => ({
+      store_code: storeCode,
+      code: t.code,
+      discount_type: 'fixed',
+      discount_value: t.discount,
+      min_spend: gameMinSpend,
+      is_active: t.discount > 0,
+    }))
+    await supabase.from('vouchers').upsert(voucherRows, { onConflict: 'store_code,code' })
+  } catch {
+    // ignore if vouchers table not yet migrated
   }
 
   let { error } = await supabase
@@ -211,7 +303,7 @@ export async function syncMenuToCloud() {
       qris_number: payload.qris_number,
       categories,
       products: activeProducts,
-      addons: activeAddons,
+      addons: addonsWithConfig,
       updated_at: payload.updated_at,
     }
     const retry = await supabase
@@ -248,6 +340,20 @@ export async function fetchPublicMenu(storeCode) {
       return { notFound: true, storeCode: cleanCode }
     }
 
+    const rawAddons = Array.isArray(data.addons) ? data.addons : []
+    const storeConfig = rawAddons.find((a) => a?.isConfig) || {}
+    const cleanAddons = rawAddons.filter((a) => !a?.isConfig)
+
+    const gameVoucherTiers = storeConfig.gameVoucherTiers
+      ? parseGameVoucherTiers(storeConfig.gameVoucherTiers)
+      : DEFAULT_GAME_VOUCHER_TIERS
+    const gameVoucherMinSpend = Number(
+      storeConfig.gameVoucherMinSpend ?? DEFAULT_GAME_VOUCHER_MIN_SPEND
+    )
+    const bankName = storeConfig.bankName || ''
+    const bankAccount = storeConfig.bankAccount || ''
+    const bankHolder = storeConfig.bankHolder || ''
+
     return {
       notFound: false,
       source: 'cloud',
@@ -256,6 +362,9 @@ export async function fetchPublicMenu(storeCode) {
       shopAddress: data.shop_address || '',
       shopLogo: data.shop_logo || '',
       qrisNumber: data.qris_number || '',
+      bankName,
+      bankAccount,
+      bankHolder,
       deliveryEnabled: data.delivery_enabled !== false,
       gameEnabled: data.game_enabled !== false,
       shopLat: data.shop_lat ?? null,
@@ -263,9 +372,11 @@ export async function fetchPublicMenu(storeCode) {
       freeDeliveryRadiusKm: Number(data.free_delivery_radius_km ?? 3),
       deliveryFee: Number(data.delivery_fee ?? 8000),
       maxDeliveryKm: Number(data.max_delivery_km ?? 10),
+      gameVoucherTiers,
+      gameVoucherMinSpend,
       categories: data.categories || [],
       products: data.products || [],
-      addons: data.addons || [],
+      addons: cleanAddons,
     }
   } catch {
     return { notFound: true, storeCode: cleanCode }
