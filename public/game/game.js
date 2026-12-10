@@ -596,6 +596,40 @@ function endGame() {
   els.finalCombo.textContent = `x${state.bestCombo}`;
   els.finalBest.textContent = state.bestScore;
 
+  // Reward Voucher if player reaches >= 1500 points!
+  let voucherBox = document.getElementById("voucherRewardBox");
+  if (!voucherBox) {
+    voucherBox = document.createElement("div");
+    voucherBox.id = "voucherRewardBox";
+    voucherBox.style.cssText =
+      "width:100%;padding:12px;border-radius:16px;background:rgba(16,185,129,0.12);border:2px dashed #10b981;font-size:13px;font-weight:700;color:#065f46;display:none;flex-direction:column;gap:8px;align-items:center;";
+    els.restartBtn.parentElement.insertBefore(voucherBox, els.restartBtn);
+  }
+  if (state.score >= 1500) {
+    voucherBox.style.display = "flex";
+    voucherBox.innerHTML = `
+      <div>🎁 SELAMAT! Kamu dapat Voucher Diskon Rp 5.000!</div>
+      <div style="font-family:'JetBrains Mono',monospace;font-size:18px;font-weight:800;letter-spacing:0.08em;color:#047857;">BARISTA5K</div>
+      <button type="button" id="claimVoucherBtn" style="border:none;background:#10b981;color:#fff;padding:8px 14px;border-radius:999px;font-weight:800;font-size:12px;cursor:pointer;">
+        ✨ Pakai Voucher di Pesanan
+      </button>
+    `;
+    const btn = document.getElementById("claimVoucherBtn");
+    if (btn) {
+      btn.onclick = () => {
+        try {
+          navigator.clipboard?.writeText("BARISTA5K");
+        } catch {
+          // ignore
+        }
+        window.parent?.postMessage({ type: "NAQANO_VOUCHER", code: "BARISTA5K", amount: 5000 }, "*");
+        btn.textContent = "✅ Kode BARISTA5K Disalin!";
+      };
+    }
+  } else {
+    voucherBox.style.display = "none";
+  }
+
   els.startCard.classList.add("hidden");
   els.gameOverCard.classList.remove("hidden");
   els.overlayModal.classList.remove("hidden");
@@ -714,6 +748,17 @@ window.addEventListener("keydown", (e) => {
     serveToSlot(Number(k) - 1);
   }
 });
+
+// White-label branding from URL params (?shop=NamaToko)
+(function applyWhiteLabel() {
+  const params = new URLSearchParams(window.location.search);
+  const customShop = params.get("shop");
+  if (!customShop) return;
+  const titleEl = document.querySelector(".brand-title");
+  if (titleEl) titleEl.textContent = `${customShop} Barista Rush`;
+  const cupLogo = document.querySelector(".cup-logo-mark");
+  if (cupLogo) cupLogo.textContent = customShop.slice(0, 10).toUpperCase();
+})();
 
 // Init
 renderRecipeChips();

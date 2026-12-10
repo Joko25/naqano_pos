@@ -11,32 +11,42 @@ import {
   Coffee,
   Sparkles,
   Download,
+  MapPin,
+  Tag,
 } from 'lucide-react'
 import { formatRp } from '../../utils/format'
 import { generateDynamicQRIS } from '../../utils/qris'
 import {
+  ORDER_MODE_LABELS,
   PAYMENT_STATUS_META,
   SELF_SERVICE_STATUS,
   appendItemsToSelfServiceOrder,
+  calculateDistanceKm,
   claimQrisPaid,
+  computeDeliveryFee,
   createSelfServiceOrder,
   fetchPublicMenu,
   fetchSelfServiceOrderById,
   getOrderPaymentStatus,
   playOrderChime,
   subscribeSelfServiceOrders,
+  validateVoucherCode,
 } from '../../utils/selfService'
 import './SelfService.css'
 
 export default function SelfServiceOrderPage() {
   const params = new URLSearchParams(window.location.search)
-  const initialTable = params.get('meja') || params.get('table') || 'Takeaway'
+  const mejaParam = params.get('meja') || params.get('table') || ''
+  const initialTable = mejaParam || 'Takeaway'
   const storeCode = (params.get('store') || '').trim().toLowerCase()
 
   const [menu, setMenu] = useState(null)
   const [loading, setLoading] = useState(true)
   const [search, setSearch] = useState('')
   const [activeCat, setActiveCat] = useState('Semua')
+
+  // Order Mode: dine_in | takeaway | delivery
+  const [orderMode, setOrderMode] = useState(mejaParam ? 'dine_in' : 'delivery')
 
   const [cart, setCart] = useState([])
   const [selectedProd, setSelectedProd] = useState(null)
@@ -45,10 +55,20 @@ export default function SelfServiceOrderPage() {
 
   const [checkoutOpen, setCheckoutOpen] = useState(false)
   const [customerName, setCustomerName] = useState('')
+  const [customerPhone, setCustomerPhone] = useState('')
   const [tableNo, setTableNo] = useState(initialTable)
+  const [deliveryAddress, setDeliveryAddress] = useState('')
+  const [mapsUrl, setMapsUrl] = useState('')
+  const [distanceKm, setDistanceKm] = useState(null)
+  const [gpsLoading, setGpsLoading] = useState(false)
   const [notes, setNotes] = useState('')
-  const [paymentMethod, setPaymentMethod] = useState('cash')
+  const [paymentMethod, setPaymentMethod] = useState('qris')
   const [submitting, setSubmitting] = useState(false)
+
+  // Voucher state
+  const [voucherInput, setVoucherInput] = useState('')
+  const [appliedVoucher, setAppliedVoucher] = useState(null)
+  const [voucherMsg, setVoucherMsg] = useState('')
 
   const orderStorageKey = `naqano_ss_active_order_${storeCode}`
 
@@ -57,7 +77,6 @@ export default function SelfServiceOrderPage() {
       const saved = localStorage.getItem(orderStorageKey)
       if (!saved) return null
       const parsed = JSON.parse(saved)
-      // Expire saved order automatically after 12 hours
       const createdMs = parsed?.created_at ? new Date(parsed.created_at).getTime() : 0
       if (createdMs && Date.now() - createdMs > 12 * 60 * 60 * 1000) {
         localStorage.removeItem(orderStorageKey)
@@ -73,6 +92,38 @@ export default function SelfServiceOrderPage() {
   const [gameOpen, setGameOpen] = useState(false)
   const [qrisImgUrl, setQrisImgUrl] = useState('')
   const [claimingPaid, setClaimingPaid] = useState(false)
+
+  // Listen for Barista Rush game reward voucher
+  useEffect(() => {
+    const onMessage = (e) => {
+      if (e.data?.type === 'NAQANO_VOUCHER' && e.data?.code) {
+        setVoucherInput(e.data.code)
+        setVoucherMsg(`🎉 Voucher ${e.data.code} siap dipakai saat checkout!`)
+        setGameOpen(false)
+      }
+    }
+    window.addEventListener('message', onMessage)
+    return () => window.removeEventListener('message', onMessage)
+  }, [])
+
+  // Fetch public menu strictly from Supabase
+  useEffect(() => {
+    if (!storeCode) {
+      window.location.replace('/')
+      return
+    }
+    fetchPublicMenu(storeCode).then((data) => {
+      if (!data || data.notFound) {
+        window.location.replace('/')
+        return
+      }
+      setMenu(data)
+      if (!mejaParam && !data.deliveryEnabled) {
+        setOrderMode('takeaway')
+      }
+      setLoading(false)
+    })
+  }, [storeCode, mejaParam])
 
   // Generate dynamic QRIS image whenever customer has an active QRIS order
   useEffect(() => {
@@ -97,37 +148,6 @@ export default function SelfServiceOrderPage() {
       .catch(() => setQrisImgUrl(''))
   }, [activeOrder?.id, activeOrder?.total, activeOrder?.payment_method, menu?.qrisNumber])
 
-  async function handleClaimQrisPaid() {
-    if (!activeOrder || claimingPaid) return
-    setClaimingPaid(true)
-    try {
-      const updated = await claimQrisPaid(activeOrder)
-      if (updated) {
-        setActiveOrder(updated)
-        localStorage.setItem(orderStorageKey, JSON.stringify(updated))
-      }
-    } catch (err) {
-      alert(`Gagal mengirim konfirmasi bayar: ${err.message}`)
-    } finally {
-      setClaimingPaid(false)
-    }
-  }
-
-  useEffect(() => {
-    if (!storeCode) {
-      window.location.replace('/')
-      return
-    }
-    fetchPublicMenu(storeCode).then((data) => {
-      if (!data || data.notFound) {
-        window.location.replace('/')
-        return
-      }
-      setMenu(data)
-      setLoading(false)
-    })
-  }, [storeCode])
-
   // Real-time + 5s polling fallback for customer's active order progress
   useEffect(() => {
     if (!activeOrder?.id) return
@@ -136,7 +156,7 @@ export default function SelfServiceOrderPage() {
       const latest = await fetchSelfServiceOrderById(activeOrder.id)
       if (!latest) return
       setActiveOrder((prev) => {
-        if (prev && latest.status === 'ready' && prev.status !== 'ready') {
+        if (prev && (latest.status === 'ready' || latest.status === 'delivering') && prev.status !== latest.status) {
           playOrderChime()
         }
         localStorage.setItem(orderStorageKey, JSON.stringify(latest))
@@ -156,7 +176,7 @@ export default function SelfServiceOrderPage() {
       const row = payload.new
       if (row && row.id === activeOrder.id) {
         setActiveOrder((prev) => {
-          if (prev && row.status === 'ready' && prev.status !== 'ready') {
+          if (prev && (row.status === 'ready' || row.status === 'delivering') && prev.status !== row.status) {
             playOrderChime()
           }
           localStorage.setItem(orderStorageKey, JSON.stringify(row))
@@ -170,12 +190,11 @@ export default function SelfServiceOrderPage() {
       document.removeEventListener('visibilitychange', onVisible)
       unsub()
     }
-  }, [activeOrder?.id, storeCode])
+  }, [activeOrder?.id, storeCode, orderStorageKey])
 
   const categories = useMemo(() => {
     if (!menu) return ['Semua']
-    const names = menu.categories.map((c) => c.name)
-    return ['Semua', ...names]
+    return ['Semua', ...menu.categories.map((c) => c.name)]
   }, [menu])
 
   const filteredProducts = useMemo(() => {
@@ -189,7 +208,7 @@ export default function SelfServiceOrderPage() {
     })
   }, [menu, activeCat, search])
 
-  const cartTotal = useMemo(
+  const cartSubtotal = useMemo(
     () => cart.reduce((sum, item) => sum + item.unitPrice * item.qty, 0),
     [cart]
   )
@@ -198,6 +217,54 @@ export default function SelfServiceOrderPage() {
     () => cart.reduce((sum, item) => sum + item.qty, 0),
     [cart]
   )
+
+  const deliveryCalc = useMemo(() => {
+    if (orderMode !== 'delivery' || addingMore) {
+      return { fee: 0, isFree: true, outOfRange: false, label: '' }
+    }
+    return computeDeliveryFee(distanceKm, menu)
+  }, [orderMode, addingMore, distanceKm, menu])
+
+  const discountAmount = appliedVoucher?.discount || 0
+  const grandTotal = Math.max(0, cartSubtotal + deliveryCalc.fee - discountAmount)
+
+  function handleGetGps() {
+    if (!navigator.geolocation) {
+      alert('Browser kamu tidak mendukung GPS.')
+      return
+    }
+    setGpsLoading(true)
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        const lat = pos.coords.latitude
+        const lng = pos.coords.longitude
+        setMapsUrl(`https://maps.google.com/?q=${lat},${lng}`)
+        if (menu?.shopLat != null && menu?.shopLng != null) {
+          const km = calculateDistanceKm(menu.shopLat, menu.shopLng, lat, lng)
+          setDistanceKm(km)
+        } else {
+          setDistanceKm(1.0)
+        }
+        setGpsLoading(false)
+      },
+      () => {
+        alert('Gagal mengambil lokasi GPS. Pastikan izin lokasi diaktifkan.')
+        setGpsLoading(false)
+      },
+      { enableHighAccuracy: true, timeout: 10000 }
+    )
+  }
+
+  async function handleApplyVoucher() {
+    const res = await validateVoucherCode(storeCode, voucherInput, cartSubtotal)
+    if (res.valid) {
+      setAppliedVoucher(res)
+      setVoucherMsg(`✅ ${res.label} diterapkan!`)
+    } else {
+      setAppliedVoucher(null)
+      setVoucherMsg(`❌ ${res.message}`)
+    }
+  }
 
   function openProductOptions(prod) {
     setSelectedProd(prod)
@@ -245,9 +312,29 @@ export default function SelfServiceOrderPage() {
     )
   }
 
+  async function handleClaimQrisPaid() {
+    if (!activeOrder || claimingPaid) return
+    setClaimingPaid(true)
+    try {
+      const updated = await claimQrisPaid(activeOrder)
+      if (updated) {
+        setActiveOrder(updated)
+        localStorage.setItem(orderStorageKey, JSON.stringify(updated))
+      }
+    } catch (err) {
+      alert(`Gagal mengirim konfirmasi bayar: ${err.message}`)
+    } finally {
+      setClaimingPaid(false)
+    }
+  }
+
   async function handleSubmitOrder(e) {
     e.preventDefault()
     if (cart.length === 0) return
+    if (orderMode === 'delivery' && deliveryCalc.outOfRange) {
+      alert(`Maaf, jarak lokasi (${distanceKm} km) melebihi batas maksimal delivery (${menu?.maxDeliveryKm} km).`)
+      return
+    }
     setSubmitting(true)
     try {
       const canAppend =
@@ -260,7 +347,7 @@ export default function SelfServiceOrderPage() {
         const updated = await appendItemsToSelfServiceOrder(
           activeOrder,
           cart,
-          cartTotal,
+          cartSubtotal,
           notes
         )
         setActiveOrder(updated)
@@ -268,18 +355,29 @@ export default function SelfServiceOrderPage() {
       } else {
         const res = await createSelfServiceOrder({
           storeCode,
-          tableNo,
+          orderMode,
+          tableNo: orderMode === 'dine_in' ? tableNo : orderMode === 'delivery' ? 'Delivery' : 'Takeaway',
           customerName: customerName || activeOrder?.customer_name || 'Tamu',
+          customerPhone,
+          deliveryAddress,
+          mapsUrl,
+          distanceKm,
+          deliveryFee: deliveryCalc.fee,
+          voucherCode: appliedVoucher?.code || '',
+          discountAmount,
           notes,
           paymentMethod,
           items: cart,
-          total: cartTotal,
+          total: grandTotal,
         })
         setActiveOrder(res.order)
         localStorage.setItem(orderStorageKey, JSON.stringify(res.order))
       }
       setCart([])
       setNotes('')
+      setAppliedVoucher(null)
+      setVoucherInput('')
+      setVoucherMsg('')
       setAddingMore(false)
       setCheckoutOpen(false)
     } catch (err) {
@@ -309,6 +407,13 @@ export default function SelfServiceOrderPage() {
 
   const statusMeta =
     SELF_SERVICE_STATUS[activeOrder?.status] || SELF_SERVICE_STATUS.pending
+  const isDeliveryOrder =
+    activeOrder?.order_mode === 'delivery' ||
+    activeOrder?.table_no === 'Delivery'
+
+  const gameIframeSrc = `/game/index.html?shop=${encodeURIComponent(
+    menu.shopName || 'NAQANO'
+  )}&store=${encodeURIComponent(storeCode)}`
 
   return (
     <div className="ss-shell">
@@ -316,21 +421,26 @@ export default function SelfServiceOrderPage() {
         <div className="ss-header-inner">
           <div className="ss-brand">
             <img
-              src={menu?.shopLogo || '/game/assets/naqano-logo-cropped.png'}
-              alt={menu?.shopName || 'NAQANO'}
+              src={menu.shopLogo || '/game/assets/naqano-logo-cropped.png'}
+              alt={menu.shopName}
               className="ss-logo"
             />
             <div>
-              <div className="ss-shop-name">{menu?.shopName || 'NAQANO Coffee'}</div>
+              <div className="ss-shop-name">{menu.shopName}</div>
               <div className="ss-table-pill">
-                <Coffee size={12} /> Self-Service • Meja {tableNo}
+                <Coffee size={12} />{' '}
+                {orderMode === 'dine_in'
+                  ? `Dine-In • Meja ${tableNo}`
+                  : ORDER_MODE_LABELS[orderMode]}
               </div>
             </div>
           </div>
 
-          <button className="ss-game-btn" onClick={() => setGameOpen(true)}>
-            <Gamepad2 size={16} /> Main Game
-          </button>
+          {menu.gameEnabled && (
+            <button className="ss-game-btn" onClick={() => setGameOpen(true)}>
+              <Gamepad2 size={16} /> Main Game
+            </button>
+          )}
         </div>
       </header>
 
@@ -339,7 +449,9 @@ export default function SelfServiceOrderPage() {
           <div className="ss-tracker">
             <CheckCircle2 size={46} color="#10b981" />
             <div style={{ fontSize: 13, fontWeight: 700, color: '#64748b' }}>
-              PESANAN DITERIMA • MEJA {activeOrder.table_no}
+              {isDeliveryOrder
+                ? 'PESANAN DELIVERY 🛵'
+                : `PESANAN DITERIMA • ${activeOrder.table_no}`}
             </div>
             <div className="ss-order-code">{activeOrder.order_code}</div>
             <div
@@ -354,7 +466,10 @@ export default function SelfServiceOrderPage() {
                 {[
                   { step: 1, label: 'Diterima' },
                   { step: 2, label: 'Diseduh ☕' },
-                  { step: 3, label: 'Siap Diambil!' },
+                  {
+                    step: 3,
+                    label: isDeliveryOrder ? 'Diantar 🛵' : 'Siap Diambil!',
+                  },
                 ].map((s) => {
                   const isDone = statusMeta.step > s.step
                   const isCurrent = statusMeta.step === s.step
@@ -398,24 +513,68 @@ export default function SelfServiceOrderPage() {
                     }}
                   >
                     <span>
-                      {it.qty}x {it.name} {it.temp && it.temp !== 'None' ? `(${it.temp})` : ''}
+                      {it.qty}x {it.name}{' '}
+                      {it.temp && it.temp !== 'None' ? `(${it.temp})` : ''}
                     </span>
-                    <strong>{formatRp((it.unitPrice || it.price || 0) * (it.qty || 1))}</strong>
+                    <strong>
+                      {formatRp((it.unitPrice || it.price || 0) * (it.qty || 1))}
+                    </strong>
                   </div>
                 ))}
+                {Number(activeOrder.delivery_fee || 0) > 0 && (
+                  <div
+                    style={{
+                      display: 'flex',
+                      justifyContent: 'space-between',
+                      padding: '3px 0',
+                      color: '#0097b2',
+                      fontWeight: 700,
+                    }}
+                  >
+                    <span>🛵 Ongkir Delivery</span>
+                    <span>{formatRp(activeOrder.delivery_fee)}</span>
+                  </div>
+                )}
+                {Number(activeOrder.discount_amount || 0) > 0 && (
+                  <div
+                    style={{
+                      display: 'flex',
+                      justifyContent: 'space-between',
+                      padding: '3px 0',
+                      color: '#10b981',
+                      fontWeight: 700,
+                    }}
+                  >
+                    <span>🎟️ Voucher ({activeOrder.voucher_code})</span>
+                    <span>-{formatRp(activeOrder.discount_amount)}</span>
+                  </div>
+                )}
+                {activeOrder.delivery_address && (
+                  <div
+                    style={{
+                      marginTop: 6,
+                      paddingTop: 6,
+                      borderTop: '1px dashed #cbd5e1',
+                      fontSize: 12,
+                      color: '#475569',
+                    }}
+                  >
+                    📍 <strong>Alamat:</strong> {activeOrder.delivery_address}
+                  </div>
+                )}
               </div>
             )}
 
             <p style={{ fontSize: 13, color: '#475569', maxWidth: 400, lineHeight: 1.5 }}>
               Terima kasih <strong>{activeOrder.customer_name}</strong>! Total pesananmu{' '}
               <strong>{formatRp(activeOrder.total)}</strong> (
-              {activeOrder.payment_method === 'qris' ? 'QRIS' : 'Bayar di Kasir'}).
-              Tunjukkan kode <strong>{activeOrder.order_code}</strong> ke kasir ya!
+              {activeOrder.payment_method === 'qris' ? 'QRIS' : 'Bayar di Kasir / COD'}).
             </p>
 
             {/* Dynamic QRIS Payment Card */}
             {activeOrder.payment_method === 'qris' &&
-              activeOrder.status !== 'canceled' && (() => {
+              activeOrder.status !== 'canceled' &&
+              (() => {
                 const payStatus = getOrderPaymentStatus(activeOrder)
                 const payMeta = PAYMENT_STATUS_META[payStatus]
                 return (
@@ -492,7 +651,10 @@ export default function SelfServiceOrderPage() {
                             className="ss-submit-btn"
                             disabled={claimingPaid}
                             onClick={handleClaimQrisPaid}
-                            style={{ background: 'linear-gradient(135deg, #10b981 0%, #059669 100%)' }}
+                            style={{
+                              background:
+                                'linear-gradient(135deg, #10b981 0%, #059669 100%)',
+                            }}
                           >
                             {claimingPaid
                               ? 'Mengirim Konfirmasi...'
@@ -506,28 +668,29 @@ export default function SelfServiceOrderPage() {
               })()}
 
             <div style={{ display: 'flex', gap: 10, width: '100%', flexWrap: 'wrap' }}>
-              {activeOrder.status !== 'completed' && activeOrder.status !== 'canceled' && (
-                <button
-                  onClick={() => {
-                    setCustomerName(activeOrder.customer_name || '')
-                    setTableNo(activeOrder.table_no || initialTable)
-                    setAddingMore(true)
-                  }}
-                  style={{
-                    flex: 1,
-                    border: '2px solid #0097b2',
-                    background: 'rgba(0, 151, 178, 0.08)',
-                    color: '#0097b2',
-                    borderRadius: 14,
-                    padding: '12px 14px',
-                    fontSize: 14,
-                    fontWeight: 800,
-                    cursor: 'pointer',
-                  }}
-                >
-                  ➕ Tambah Pesanan
-                </button>
-              )}
+              {activeOrder.status !== 'completed' &&
+                activeOrder.status !== 'canceled' && (
+                  <button
+                    onClick={() => {
+                      setCustomerName(activeOrder.customer_name || '')
+                      setTableNo(activeOrder.table_no || initialTable)
+                      setAddingMore(true)
+                    }}
+                    style={{
+                      flex: 1,
+                      border: '2px solid #0097b2',
+                      background: 'rgba(0, 151, 178, 0.08)',
+                      color: '#0097b2',
+                      borderRadius: 14,
+                      padding: '12px 14px',
+                      fontSize: 14,
+                      fontWeight: 800,
+                      cursor: 'pointer',
+                    }}
+                  >
+                    ➕ Tambah Pesanan
+                  </button>
+                )}
               <button
                 onClick={startNewOrder}
                 style={{
@@ -546,21 +709,91 @@ export default function SelfServiceOrderPage() {
               </button>
             </div>
 
-            <div className="ss-game-promo">
-              <div style={{ fontSize: 15, fontWeight: 800, color: '#083344', display: 'flex', alignItems: 'center', gap: 6 }}>
-                <Sparkles size={18} color="#0097b2" /> Sambil Menunggu Kopi Diseduh...
+            {menu.gameEnabled && (
+              <div className="ss-game-promo">
+                <div
+                  style={{
+                    fontSize: 15,
+                    fontWeight: 800,
+                    color: '#083344',
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: 6,
+                  }}
+                >
+                  <Sparkles size={18} color="#0097b2" /> Sambil Menunggu Pesanan...
+                </div>
+                <p style={{ fontSize: 13, color: '#475569' }}>
+                  Main <strong>Barista Rush</strong> — tembus{' '}
+                  <strong>1.500 poin</strong> buat dapat{' '}
+                  <strong>Voucher Diskon Rp 5.000! 🎁</strong>
+                </p>
+                <button className="ss-submit-btn" onClick={() => setGameOpen(true)}>
+                  🎮 Main Barista Rush Sekarang!
+                </button>
               </div>
-              <p style={{ fontSize: 13, color: '#475569' }}>
-                Yuk bantu <strong>mbakRista</strong> meracik pesanan di mini-game{' '}
-                <strong>NAQANO Barista Rush</strong>!
-              </p>
-              <button className="ss-submit-btn" onClick={() => setGameOpen(true)}>
-                🎮 Main NAQANO Barista Rush Sekarang!
-              </button>
-            </div>
+            )}
           </div>
         ) : (
           <>
+            {/* Order Mode Selector (Dine-In / Takeaway / Delivery) */}
+            {!addingMore && (
+              <div
+                style={{
+                  display: 'grid',
+                  gridTemplateColumns: menu.deliveryEnabled ? 'repeat(3, 1fr)' : 'repeat(2, 1fr)',
+                  gap: 8,
+                  marginBottom: 12,
+                }}
+              >
+                <button
+                  type="button"
+                  className={`ss-pay-opt ${orderMode === 'dine_in' ? 'active' : ''}`}
+                  style={{ padding: '10px 6px', fontSize: 12 }}
+                  onClick={() => setOrderMode('dine_in')}
+                >
+                  🍽️ Dine-In
+                </button>
+                <button
+                  type="button"
+                  className={`ss-pay-opt ${orderMode === 'takeaway' ? 'active' : ''}`}
+                  style={{ padding: '10px 6px', fontSize: 12 }}
+                  onClick={() => setOrderMode('takeaway')}
+                >
+                  🛍️ Takeaway
+                </button>
+                {menu.deliveryEnabled && (
+                  <button
+                    type="button"
+                    className={`ss-pay-opt ${orderMode === 'delivery' ? 'active' : ''}`}
+                    style={{ padding: '10px 6px', fontSize: 12 }}
+                    onClick={() => setOrderMode('delivery')}
+                  >
+                    🛵 Delivery
+                  </button>
+                )}
+              </div>
+            )}
+
+            {/* Free Delivery Promo Strip */}
+            {!addingMore && orderMode === 'delivery' && menu.deliveryEnabled && (
+              <div
+                style={{
+                  background: 'rgba(16, 185, 129, 0.12)',
+                  border: '1.5px solid #10b981',
+                  borderRadius: 14,
+                  padding: '9px 12px',
+                  marginBottom: 12,
+                  fontSize: 12,
+                  fontWeight: 700,
+                  color: '#065f46',
+                }}
+              >
+                🛵 <strong>GRATIS ONGKIR</strong> untuk jarak &lt; {menu.freeDeliveryRadiusKm} km! Di atas itu ongkir flat{' '}
+                <strong>{formatRp(menu.deliveryFee)}</strong> (maks. {menu.maxDeliveryKm} km).
+              </div>
+            )}
+
             {addingMore && activeOrder && (
               <div
                 style={{
@@ -577,7 +810,9 @@ export default function SelfServiceOrderPage() {
                   fontWeight: 700,
                 }}
               >
-                <span>➕ Menambah ke pesanan <strong>{activeOrder.order_code}</strong></span>
+                <span>
+                  ➕ Menambah ke pesanan <strong>{activeOrder.order_code}</strong>
+                </span>
                 <button
                   onClick={() => setAddingMore(false)}
                   style={{
@@ -595,6 +830,7 @@ export default function SelfServiceOrderPage() {
                 </button>
               </div>
             )}
+
             <div className="ss-search-wrap">
               <Search size={17} className="ss-search-icon" />
               <input
@@ -656,7 +892,8 @@ export default function SelfServiceOrderPage() {
               <span className="ss-cart-count">{cartCount} item</span>
             </span>
             <span>
-              {addingMore ? 'Tambahkan ke Pesanan' : 'Pesan Sekarang'} • {formatRp(cartTotal)}
+              {addingMore ? 'Tambahkan ke Pesanan' : 'Pesan Sekarang'} •{' '}
+              {formatRp(cartSubtotal)}
             </span>
           </button>
         </div>
@@ -746,7 +983,9 @@ export default function SelfServiceOrderPage() {
             onSubmit={handleSubmitOrder}
           >
             <div className="ss-modal-head">
-              <div className="ss-modal-title">Konfirmasi Pesanan</div>
+              <div className="ss-modal-title">
+                Konfirmasi {ORDER_MODE_LABELS[orderMode]}
+              </div>
               <button
                 type="button"
                 className="ss-close-btn"
@@ -790,7 +1029,9 @@ export default function SelfServiceOrderPage() {
                     >
                       <Minus size={14} />
                     </button>
-                    <strong style={{ minWidth: 18, textAlign: 'center' }}>{item.qty}</strong>
+                    <strong style={{ minWidth: 18, textAlign: 'center' }}>
+                      {item.qty}
+                    </strong>
                     <button
                       type="button"
                       className="ss-close-btn"
@@ -813,13 +1054,125 @@ export default function SelfServiceOrderPage() {
               />
             </div>
 
-            <div className="ss-field">
-              <label>Nomor Meja / Takeaway</label>
-              <input
-                value={tableNo}
-                onChange={(e) => setTableNo(e.target.value)}
-              />
-            </div>
+            {orderMode === 'dine_in' && (
+              <div className="ss-field">
+                <label>Nomor Meja</label>
+                <input
+                  required
+                  value={tableNo}
+                  onChange={(e) => setTableNo(e.target.value)}
+                />
+              </div>
+            )}
+
+            {(orderMode === 'delivery' || orderMode === 'takeaway') && (
+              <div className="ss-field">
+                <label>No. WhatsApp (untuk konfirmasi pesanan)</label>
+                <input
+                  required={orderMode === 'delivery'}
+                  type="tel"
+                  placeholder="0812xxxxxxxx"
+                  value={customerPhone}
+                  onChange={(e) => setCustomerPhone(e.target.value)}
+                />
+              </div>
+            )}
+
+            {orderMode === 'delivery' && !addingMore && (
+              <>
+                <div className="ss-field">
+                  <label>Alamat Pengantaran Lengkap + Patokan</label>
+                  <textarea
+                    required
+                    rows={2}
+                    placeholder="Jl. Mawar No. 12, pagar hitam sebelah minimarket..."
+                    value={deliveryAddress}
+                    onChange={(e) => setDeliveryAddress(e.target.value)}
+                  />
+                </div>
+
+                <div className="ss-field">
+                  <button
+                    type="button"
+                    onClick={handleGetGps}
+                    disabled={gpsLoading}
+                    style={{
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      gap: 6,
+                      border: '1.5px solid #0097b2',
+                      background: 'rgba(0, 151, 178, 0.08)',
+                      color: '#0097b2',
+                      borderRadius: 12,
+                      padding: '10px 12px',
+                      fontSize: 13,
+                      fontWeight: 800,
+                      cursor: 'pointer',
+                    }}
+                  >
+                    <MapPin size={16} />
+                    {gpsLoading
+                      ? 'Mengambil Lokasi GPS...'
+                      : distanceKm != null
+                      ? `📍 Lokasi Terkunci (${distanceKm} km) — Update GPS`
+                      : '📍 Ambil Lokasi GPS (Cek Gratis Ongkir < 3 km)'}
+                  </button>
+                  <div
+                    style={{
+                      fontSize: 12,
+                      fontWeight: 700,
+                      color: deliveryCalc.outOfRange
+                        ? '#ef4444'
+                        : deliveryCalc.isFree
+                        ? '#10b981'
+                        : '#083344',
+                    }}
+                  >
+                    {deliveryCalc.label}
+                  </div>
+                </div>
+              </>
+            )}
+
+            {/* Voucher Input */}
+            {!addingMore && (
+              <div className="ss-field">
+                <label>Kode Voucher (Opsional)</label>
+                <div style={{ display: 'flex', gap: 8 }}>
+                  <input
+                    style={{ flex: 1, textTransform: 'uppercase' }}
+                    placeholder="Mis. BARISTA5K"
+                    value={voucherInput}
+                    onChange={(e) => setVoucherInput(e.target.value)}
+                  />
+                  <button
+                    type="button"
+                    onClick={handleApplyVoucher}
+                    style={{
+                      border: 'none',
+                      background: '#083344',
+                      color: '#fff',
+                      borderRadius: 12,
+                      padding: '0 14px',
+                      fontSize: 12,
+                      fontWeight: 800,
+                      cursor: 'pointer',
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: 4,
+                    }}
+                  >
+                    <Tag size={14} /> Pakai
+                  </button>
+                </div>
+                {voucherMsg && (
+                  <div style={{ fontSize: 12, fontWeight: 700, color: '#083344' }}>
+                    {voucherMsg}
+                  </div>
+                )}
+              </div>
+            )}
 
             <div className="ss-field">
               <label>Catatan (Opsional)</label>
@@ -831,30 +1184,79 @@ export default function SelfServiceOrderPage() {
               />
             </div>
 
-            <div className="ss-field">
-              <label>Metode Pembayaran</label>
-              <div className="ss-pay-row">
-                <button
-                  type="button"
-                  className={`ss-pay-opt ${paymentMethod === 'cash' ? 'active' : ''}`}
-                  onClick={() => setPaymentMethod('cash')}
-                >
-                  💵 Bayar di Kasir
-                </button>
-                <button
-                  type="button"
-                  className={`ss-pay-opt ${paymentMethod === 'qris' ? 'active' : ''}`}
-                  onClick={() => setPaymentMethod('qris')}
-                >
-                  📱 QRIS
-                </button>
+            {!addingMore && (
+              <div className="ss-field">
+                <label>Metode Pembayaran</label>
+                <div className="ss-pay-row">
+                  <button
+                    type="button"
+                    className={`ss-pay-opt ${paymentMethod === 'qris' ? 'active' : ''}`}
+                    onClick={() => setPaymentMethod('qris')}
+                  >
+                    📱 QRIS
+                  </button>
+                  <button
+                    type="button"
+                    className={`ss-pay-opt ${paymentMethod === 'cash' ? 'active' : ''}`}
+                    onClick={() => setPaymentMethod('cash')}
+                  >
+                    💵 {orderMode === 'delivery' ? 'COD / Tunai' : 'Bayar di Kasir'}
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {/* Price Breakdown */}
+            <div
+              style={{
+                background: '#f8fafc',
+                borderRadius: 12,
+                padding: '10px 12px',
+                fontSize: 13,
+                display: 'flex',
+                flexDirection: 'column',
+                gap: 4,
+              }}
+            >
+              <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                <span>Subtotal</span>
+                <strong>{formatRp(cartSubtotal)}</strong>
+              </div>
+              {orderMode === 'delivery' && !addingMore && (
+                <div style={{ display: 'flex', justifyContent: 'space-between', color: deliveryCalc.isFree ? '#10b981' : '#083344' }}>
+                  <span>Ongkir Delivery</span>
+                  <strong>{deliveryCalc.isFree ? 'GRATIS 🎉' : formatRp(deliveryCalc.fee)}</strong>
+                </div>
+              )}
+              {discountAmount > 0 && (
+                <div style={{ display: 'flex', justifyContent: 'space-between', color: '#10b981' }}>
+                  <span>Diskon Voucher</span>
+                  <strong>-{formatRp(discountAmount)}</strong>
+                </div>
+              )}
+              <div
+                style={{
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                  paddingTop: 6,
+                  borderTop: '1px solid #e2e8f0',
+                  fontSize: 15,
+                  fontWeight: 800,
+                }}
+              >
+                <span>Total Bayar</span>
+                <span style={{ color: '#0097b2' }}>{formatRp(grandTotal)}</span>
               </div>
             </div>
 
-            <button className="ss-submit-btn" type="submit" disabled={submitting}>
+            <button
+              className="ss-submit-btn"
+              type="submit"
+              disabled={submitting || deliveryCalc.outOfRange}
+            >
               {submitting
                 ? 'Mengirim Pesanan...'
-                : `Kirim Pesanan • ${formatRp(cartTotal)}`}
+                : `Kirim Pesanan • ${formatRp(grandTotal)}`}
             </button>
           </form>
         </div>
@@ -864,7 +1266,7 @@ export default function SelfServiceOrderPage() {
       {gameOpen && (
         <div className="ss-game-modal">
           <div className="ss-game-topbar">
-            <span>🎮 NAQANO Barista Rush — Sambil Menunggu Pesanan</span>
+            <span>🎮 {menu.shopName} — Barista Rush</span>
             <button
               onClick={() => setGameOpen(false)}
               style={{
@@ -881,8 +1283,8 @@ export default function SelfServiceOrderPage() {
             </button>
           </div>
           <iframe
-            src="/game/index.html"
-            title="NAQANO Barista Rush"
+            src={gameIframeSrc}
+            title="Barista Rush"
             className="ss-game-iframe"
           />
         </div>

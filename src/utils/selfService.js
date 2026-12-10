@@ -6,8 +6,140 @@ export const SELF_SERVICE_STATUS = {
   pending: { label: 'Menunggu Konfirmasi', color: '#f59e0b', step: 1 },
   preparing: { label: 'Sedang Diseduh ☕', color: '#0097b2', step: 2 },
   ready: { label: 'Siap Diambil! ✨', color: '#10b981', step: 3 },
+  delivering: { label: 'Sedang Diantar Kurir 🛵', color: '#8b5cf6', step: 3 },
   completed: { label: 'Selesai', color: '#64748b', step: 4 },
   canceled: { label: 'Dibatalkan', color: '#ef4444', step: 0 },
+}
+
+export const ORDER_MODE_LABELS = {
+  dine_in: '🍽️ Dine-In',
+  takeaway: '🛍️ Takeaway',
+  delivery: '🛵 Delivery',
+}
+
+/**
+ * Haversine distance calculation in kilometers (rounded to 2 decimals)
+ */
+export function calculateDistanceKm(lat1, lng1, lat2, lng2) {
+  if (
+    lat1 == null ||
+    lng1 == null ||
+    lat2 == null ||
+    lng2 == null ||
+    Number.isNaN(Number(lat1)) ||
+    Number.isNaN(Number(lat2))
+  ) {
+    return null
+  }
+  const R = 6371
+  const dLat = ((lat2 - lat1) * Math.PI) / 180
+  const dLng = ((lng2 - lng1) * Math.PI) / 180
+  const a =
+    Math.sin(dLat / 2) ** 2 +
+    Math.cos((lat1 * Math.PI) / 180) *
+      Math.cos((lat2 * Math.PI) / 180) *
+      Math.sin(dLng / 2) ** 2
+  const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a))
+  return Math.round(R * c * 100) / 100
+}
+
+/**
+ * Calculate delivery fee using store config (default: < 3 KM is FREE!)
+ */
+export function computeDeliveryFee(distanceKm, menuConfig) {
+  const freeRadius = Number(menuConfig?.freeDeliveryRadiusKm ?? 3)
+  const baseFee = Number(menuConfig?.deliveryFee ?? 8000)
+  const maxKm = Number(menuConfig?.maxDeliveryKm ?? 10)
+
+  if (distanceKm == null) {
+    return { fee: 0, isFree: true, outOfRange: false, label: `Gratis < ${freeRadius} km` }
+  }
+  if (maxKm > 0 && distanceKm > maxKm) {
+    return {
+      fee: baseFee,
+      isFree: false,
+      outOfRange: true,
+      label: `Di luar jangkauan (maks. ${maxKm} km)`,
+    }
+  }
+  if (distanceKm < freeRadius) {
+    return {
+      fee: 0,
+      isFree: true,
+      outOfRange: false,
+      label: `Gratis Ongkir (< ${freeRadius} km) 🎉`,
+    }
+  }
+  return {
+    fee: baseFee,
+    isFree: false,
+    outOfRange: false,
+    label: `Ongkir Flat (${distanceKm} km)`,
+  }
+}
+
+/**
+ * Built-in + Cloud voucher validation
+ */
+export async function validateVoucherCode(storeCode, rawCode, subtotal) {
+  const code = (rawCode || '').trim().toUpperCase()
+  if (!code) return { valid: false, message: 'Masukkan kode voucher' }
+
+  // Built-in Barista Rush game reward voucher
+  if (code === 'BARISTA5K') {
+    if (subtotal < 15000) {
+      return { valid: false, message: 'Minimal belanja Rp 15.000 untuk voucher BARISTA5K' }
+    }
+    return { valid: true, code, discount: 5000, label: 'Reward Barista Rush (-Rp 5.000)' }
+  }
+
+  try {
+    const { data, error } = await supabase
+      .from('vouchers')
+      .select('*')
+      .eq('store_code', storeCode)
+      .eq('code', code)
+      .eq('is_active', true)
+      .maybeSingle()
+
+    if (error || !data) {
+      return { valid: false, message: 'Kode voucher tidak ditemukan atau sudah tidak aktif' }
+    }
+    if (subtotal < Number(data.min_spend || 0)) {
+      return {
+        valid: false,
+        message: `Minimal belanja Rp ${Number(data.min_spend).toLocaleString('id-ID')}`,
+      }
+    }
+    const discount =
+      data.discount_type === 'percent'
+        ? Math.round((subtotal * Number(data.discount_value || 0)) / 100)
+        : Number(data.discount_value || 0)
+
+    return {
+      valid: true,
+      code,
+      discount: Math.min(discount, subtotal),
+      label: `Voucher ${code}`,
+    }
+  } catch {
+    return { valid: false, message: 'Gagal memeriksa voucher' }
+  }
+}
+
+export function getLicenseFeatureFlags() {
+  try {
+    const lic = JSON.parse(localStorage.getItem('bestari_license') || '{}')
+    const isTrial = (lic.type || 'TRIAL').toUpperCase() === 'TRIAL'
+    return {
+      tier: (lic.type || 'TRIAL').toUpperCase(),
+      enableSelfService: lic.enableSelfService ?? !isTrial,
+      enableDelivery: lic.enableDelivery ?? !isTrial,
+      enableGame: lic.enableGame ?? true,
+    }
+  } catch {
+    return { tier: 'TRIAL', enableSelfService: false, enableDelivery: false, enableGame: true }
+  }
 }
 
 export function getStoreCode() {
@@ -52,15 +184,41 @@ export async function syncMenuToCloud() {
     shop_address: settings.shopAddress || '',
     shop_logo: settings.shopLogo || '',
     qris_number: settings.qrisNumber || '',
+    delivery_enabled: settings.deliveryEnabled !== 'false',
+    game_enabled: settings.gameEnabled !== 'false',
+    shop_lat: settings.shopLat ? Number(settings.shopLat) : null,
+    shop_lng: settings.shopLng ? Number(settings.shopLng) : null,
+    free_delivery_radius_km: Number(settings.freeDeliveryRadiusKm ?? 3),
+    delivery_fee: Number(settings.deliveryFee ?? 8000),
+    max_delivery_km: Number(settings.maxDeliveryKm ?? 10),
     categories,
     products: activeProducts,
     addons: activeAddons,
     updated_at: new Date().toISOString(),
   }
 
-  const { error } = await supabase
+  let { error } = await supabase
     .from('public_menus')
     .upsert(payload, { onConflict: 'store_code' })
+
+  // Graceful fallback if new delivery columns haven't been migrated in Supabase yet
+  if (error && error.message?.includes('column')) {
+    const basicPayload = {
+      store_code: storeCode,
+      shop_name: payload.shop_name,
+      shop_address: payload.shop_address,
+      shop_logo: payload.shop_logo,
+      qris_number: payload.qris_number,
+      categories,
+      products: activeProducts,
+      addons: activeAddons,
+      updated_at: payload.updated_at,
+    }
+    const retry = await supabase
+      .from('public_menus')
+      .upsert(basicPayload, { onConflict: 'store_code' })
+    error = retry.error
+  }
 
   if (error) {
     throw new Error(error.message)
@@ -98,6 +256,13 @@ export async function fetchPublicMenu(storeCode) {
       shopAddress: data.shop_address || '',
       shopLogo: data.shop_logo || '',
       qrisNumber: data.qris_number || '',
+      deliveryEnabled: data.delivery_enabled !== false,
+      gameEnabled: data.game_enabled !== false,
+      shopLat: data.shop_lat ?? null,
+      shopLng: data.shop_lng ?? null,
+      freeDeliveryRadiusKm: Number(data.free_delivery_radius_km ?? 3),
+      deliveryFee: Number(data.delivery_fee ?? 8000),
+      maxDeliveryKm: Number(data.max_delivery_km ?? 10),
       categories: data.categories || [],
       products: data.products || [],
       addons: data.addons || [],
@@ -108,23 +273,46 @@ export async function fetchPublicMenu(storeCode) {
 }
 
 /**
- * Submit customer self-service order to Supabase (with local Dexie fallback)
+ * Submit customer self-service order to Supabase (Dine-In, Takeaway, or Delivery)
  */
 export async function createSelfServiceOrder({
   storeCode,
+  orderMode = 'dine_in',
   tableNo,
   customerName,
+  customerPhone = '',
+  deliveryAddress = '',
+  mapsUrl = '',
+  distanceKm = null,
+  deliveryFee = 0,
+  voucherCode = '',
+  discountAmount = 0,
   notes,
   paymentMethod,
   items,
   total,
 }) {
   const orderCode = generateOrderCode()
+  const modeLabel =
+    orderMode === 'delivery'
+      ? 'Delivery'
+      : orderMode === 'takeaway'
+      ? 'Takeaway'
+      : tableNo || 'Meja'
+
   const payload = {
     store_code: storeCode || getStoreCode(),
     order_code: orderCode,
-    table_no: tableNo || 'Takeaway',
+    order_mode: orderMode,
+    table_no: modeLabel,
     customer_name: customerName?.trim() || 'Tamu',
+    customer_phone: customerPhone?.trim() || '',
+    delivery_address: deliveryAddress?.trim() || '',
+    maps_url: mapsUrl || '',
+    distance_km: distanceKm,
+    delivery_fee: Number(deliveryFee || 0),
+    voucher_code: voucherCode || '',
+    discount_amount: Number(discountAmount || 0),
     notes: notes?.trim() || '',
     payment_method: paymentMethod || 'cash',
     items,
@@ -132,64 +320,51 @@ export async function createSelfServiceOrder({
     status: 'pending',
   }
 
-  try {
-    const { data, error } = await supabase
+  let { data, error } = await supabase
+    .from('self_service_orders')
+    .insert(payload)
+    .select()
+    .single()
+
+  // Graceful fallback if new delivery columns haven't been migrated yet
+  if (error && error.message?.includes('column')) {
+    const packedNotes = [
+      orderMode === 'delivery' ? `[DELIVERY]` : orderMode === 'takeaway' ? `[TAKEAWAY]` : '',
+      customerPhone ? `WA:${customerPhone}` : '',
+      deliveryAddress ? `Alamat:${deliveryAddress}` : '',
+      mapsUrl ? `Maps:${mapsUrl}` : '',
+      voucherCode ? `Voucher:${voucherCode} (-${discountAmount})` : '',
+      notes?.trim() || '',
+    ]
+      .filter(Boolean)
+      .join(' | ')
+
+    const fallbackPayload = {
+      store_code: payload.store_code,
+      order_code: payload.order_code,
+      table_no: payload.table_no,
+      customer_name: payload.customer_name,
+      notes: packedNotes,
+      payment_method: payload.payment_method,
+      items: payload.items,
+      total: payload.total,
+      status: 'pending',
+    }
+    const retry = await supabase
       .from('self_service_orders')
-      .insert(payload)
+      .insert(fallbackPayload)
       .select()
       .single()
-
-    if (!error && data) {
-      triggerOrderPush(payload.store_code, data)
-      return { source: 'cloud', order: data }
-    }
-  } catch {
-    // Fallback to local Dexie transaction
+    data = retry.data
+    error = retry.error
   }
 
-  // Fallback: save directly to local Dexie queue so local testing works immediately
-  const receiptNo = `${orderCode}-${Date.now().toString().slice(-4)}`
-  const txId = await db.transactions.add({
-    receiptNo,
-    createdAt: new Date().toISOString(),
-    orderType: tableNo && tableNo !== 'Takeaway' ? 'dine_in' : 'takeaway',
-    platform: 'direct',
-    paymentMethod: paymentMethod || 'cash',
-    status: 'waiting_payment',
-    customerName: `${payload.customer_name} (Meja ${payload.table_no})`,
-    notes: payload.notes,
-    subtotal: total,
-    tax: 0,
-    discount: 0,
-    total,
-    paidAmount: 0,
-    changeAmount: 0,
-  })
-
-  if (items.length > 0) {
-    await db.transactionItems.bulkAdd(
-      items.map((item) => ({
-        transactionId: txId,
-        productId: item.productId,
-        name: item.name,
-        emoji: item.emoji || '☕',
-        temp: item.temp || 'Ice',
-        qty: item.qty,
-        price: item.unitPrice,
-        costPrice: item.costPrice || 0,
-        selectedAddons: item.selectedAddons || [],
-      }))
-    )
+  if (error || !data) {
+    throw new Error(error?.message || 'Gagal mengirim pesanan')
   }
 
-  return {
-    source: 'local',
-    order: {
-      id: String(txId),
-      ...payload,
-      created_at: new Date().toISOString(),
-    },
-  }
+  triggerOrderPush(payload.store_code, data)
+  return { source: 'cloud', order: data }
 }
 
 export async function fetchActiveSelfServiceOrders(storeCode = getStoreCode()) {
@@ -198,7 +373,7 @@ export async function fetchActiveSelfServiceOrders(storeCode = getStoreCode()) {
       .from('self_service_orders')
       .select('*')
       .eq('store_code', storeCode)
-      .in('status', ['pending', 'preparing', 'ready'])
+      .in('status', ['pending', 'preparing', 'ready', 'delivering'])
       .order('created_at', { ascending: false })
 
     if (error) return []

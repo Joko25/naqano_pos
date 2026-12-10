@@ -7,6 +7,7 @@ import { useCartStore } from '../../store/cartStore'
 import { toast } from '../ui'
 import PaymentModal from '../Payment/PaymentModal'
 import {
+  ORDER_MODE_LABELS,
   PAYMENT_STATUS_META,
   SELF_SERVICE_STATUS,
   fetchActiveSelfServiceOrders,
@@ -186,15 +187,20 @@ export default function QueuePage({ onNavigate }) {
               const st = SELF_SERVICE_STATUS[order.status] || SELF_SERVICE_STATUS.pending
               const payStatus = getOrderPaymentStatus(order)
               const payMeta = PAYMENT_STATUS_META[payStatus]
+              const isDelivery = order.order_mode === 'delivery' || order.table_no === 'Delivery'
+              const modeText = ORDER_MODE_LABELS[order.order_mode] || (isDelivery ? '🛵 Delivery' : `🍽️ Meja ${order.table_no}`)
               const cleanNotes = (order.notes || '').replace('[QRIS_PAID_CLAIMED]', '').trim()
+              const waNumber = (order.customer_phone || '').replace(/[^0-9]/g, '').replace(/^0/, '62')
               return (
                 <div key={order.id} className="order-card waiting" style={{ borderLeft: `4px solid ${st.color}` }}>
                   <div className="order-card-header">
-                    <div className="order-receipt-no">{order.order_code} • Meja {order.table_no}</div>
+                    <div className="order-receipt-no">
+                      {order.order_code} • {modeText}{!isDelivery && order.order_mode === 'dine_in' ? ` (${order.table_no})` : ''}
+                    </div>
                     <span style={{ fontSize: 12, fontWeight: 700, color: st.color }}>{st.label}</span>
                   </div>
                   <div className="order-meta" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 6, fontSize: 13, marginBottom: 8 }}>
-                    <span>👤 {order.customer_name} ({order.payment_method === 'qris' ? '📱 QRIS' : '💵 Kasir'})</span>
+                    <span>👤 {order.customer_name} ({order.payment_method === 'qris' ? '📱 QRIS' : isDelivery ? '💵 COD' : '💵 Kasir'})</span>
                     <span
                       style={{
                         fontSize: 11,
@@ -209,10 +215,37 @@ export default function QueuePage({ onNavigate }) {
                     </span>
                     <strong>{formatRp(order.total)}</strong>
                   </div>
+                  {isDelivery && (order.delivery_address || order.customer_phone) && (
+                    <div style={{ background: '#f0fdfa', border: '1px solid #99f6e4', borderRadius: 10, padding: '8px 10px', fontSize: 12, marginBottom: 8, display: 'flex', flexDirection: 'column', gap: 4 }}>
+                      {order.delivery_address && <div>📍 <strong>Alamat:</strong> {order.delivery_address}</div>}
+                      <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center' }}>
+                        {order.distance_km != null && <span>📏 {order.distance_km} km</span>}
+                        <span>🛵 Ongkir: {Number(order.delivery_fee || 0) === 0 ? 'GRATIS' : formatRp(order.delivery_fee)}</span>
+                        {order.maps_url && (
+                          <a href={order.maps_url} target="_blank" rel="noreferrer" style={{ color: '#0284c7', fontWeight: 700 }}>
+                            🗺️ Buka Maps
+                          </a>
+                        )}
+                        {waNumber && (
+                          <a
+                            href={`https://wa.me/${waNumber}?text=${encodeURIComponent(`Halo ${order.customer_name}, pesanan ${order.order_code} dari kafe kami sudah diterima ya!`)}`}
+                            target="_blank"
+                            rel="noreferrer"
+                            style={{ color: '#16a34a', fontWeight: 700 }}
+                          >
+                            💬 Chat WA
+                          </a>
+                        )}
+                      </div>
+                    </div>
+                  )}
                   <div className="order-items-list" style={{ fontSize: 13, marginBottom: 10 }}>
                     {(order.items || []).map((it, idx) => (
                       <div key={idx}>• {it.qty}x {it.name} {it.temp && it.temp !== 'None' ? `(${it.temp})` : ''}</div>
                     ))}
+                    {Number(order.discount_amount || 0) > 0 && (
+                      <div style={{ color: '#16a34a', fontWeight: 700 }}>🎟️ Voucher {order.voucher_code}: -{formatRp(order.discount_amount)}</div>
+                    )}
                     {cleanNotes && <div style={{ color: '#b45309', marginTop: 4 }}>Catatan: {cleanNotes}</div>}
                   </div>
                   <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
@@ -241,19 +274,19 @@ export default function QueuePage({ onNavigate }) {
                         className="btn btn-primary"
                         style={{ fontSize: 12, padding: '7px 12px' }}
                         disabled={busySsId === order.id}
-                        onClick={() => handleUpdateSelfService(order.id, 'ready')}
+                        onClick={() => handleUpdateSelfService(order.id, isDelivery ? 'delivering' : 'ready')}
                       >
-                        ✨ Siap Diambil
+                        {isDelivery ? '🛵 Kirim / Sedang Diantar' : '✨ Siap Diambil'}
                       </button>
                     )}
-                    {order.status === 'ready' && (
+                    {(order.status === 'ready' || order.status === 'delivering') && (
                       <button
                         className="btn btn-outline"
                         style={{ fontSize: 12, padding: '7px 12px' }}
                         disabled={busySsId === order.id}
                         onClick={() => handleUpdateSelfService(order.id, 'completed')}
                       >
-                        Selesai
+                        ✓ Selesai
                       </button>
                     )}
                     <button
