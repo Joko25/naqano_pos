@@ -55,8 +55,9 @@ create table if not exists public.self_service_orders (
   voucher_code text default '',
   discount_amount numeric not null default 0,
   notes text default '',
-  payment_method text not null default 'cash', -- 'cash' | 'qris'
+  payment_method text not null default 'cash', -- 'cash' | 'qris' | 'transfer'
   payment_status text not null default 'unpaid', -- 'unpaid' | 'claimed_paid' | 'paid'
+  payment_proof text default '',
   items jsonb not null default '[]'::jsonb,
   total numeric not null default 0,
   status text not null default 'pending', -- 'pending' | 'preparing' | 'ready' | 'delivering' | 'completed' | 'canceled'
@@ -72,7 +73,8 @@ alter table public.self_service_orders
   add column if not exists delivery_fee numeric not null default 0,
   add column if not exists voucher_code text default '',
   add column if not exists discount_amount numeric not null default 0,
-  add column if not exists payment_status text not null default 'unpaid';
+  add column if not exists payment_status text not null default 'unpaid',
+  add column if not exists payment_proof text default '';
 
 create index if not exists idx_ss_orders_store_status
   on public.self_service_orders (store_code, status, created_at desc);

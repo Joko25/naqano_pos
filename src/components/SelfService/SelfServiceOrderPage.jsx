@@ -22,6 +22,8 @@ import {
   RotateCcw,
   Copy,
   Building2,
+  Upload,
+  Image as ImageIcon,
 } from 'lucide-react'
 import { formatRp } from '../../utils/format'
 import { generateDynamicQRIS } from '../../utils/qris'
@@ -33,10 +35,12 @@ import {
   appendItemsToSelfServiceOrder,
   calculateDistanceKm,
   claimQrisPaid,
+  compressPaymentProofImage,
   computeDeliveryFee,
   createSelfServiceOrder,
   fetchPublicMenu,
   fetchSelfServiceOrderById,
+  getOrderPaymentProof,
   getOrderPaymentStatus,
   playOrderChime,
   subscribeSelfServiceOrders,
@@ -88,6 +92,7 @@ export default function SelfServiceOrderPage() {
   const [mapsUrl, setMapsUrl] = useState(savedProfile.mapsUrl || '')
   const [distanceKm, setDistanceKm] = useState(savedProfile.distanceKm ?? null)
   const [gpsLoading, setGpsLoading] = useState(false)
+  const [gpsError, setGpsError] = useState('')
   const [notes, setNotes] = useState('')
   const [paymentMethod, setPaymentMethod] = useState('qris')
   const [submitting, setSubmitting] = useState(false)
@@ -192,6 +197,14 @@ export default function SelfServiceOrderPage() {
   const [gameOpen, setGameOpen] = useState(false)
   const [qrisImgUrl, setQrisImgUrl] = useState('')
   const [claimingPaid, setClaimingPaid] = useState(false)
+  const [proofPreview, setProofPreview] = useState('')
+  const [proofError, setProofError] = useState('')
+  const [compressingProof, setCompressingProof] = useState(false)
+
+  useEffect(() => {
+    setProofPreview('')
+    setProofError('')
+  }, [activeOrder?.id])
 
   // Keep orderHistory synced with activeOrder updates
   useEffect(() => {
@@ -339,11 +352,14 @@ export default function SelfServiceOrderPage() {
   const discountAmount = appliedVoucher?.discount || 0
   const grandTotal = Math.max(0, cartSubtotal + deliveryCalc.fee - discountAmount)
 
-  function handleGetGps() {
+  function handleGetGps(silent = false) {
     if (!navigator.geolocation) {
-      alert('Browser kamu tidak mendukung GPS.')
+      if (!silent) {
+        setGpsError('Browser kamu tidak mendukung GPS.')
+      }
       return
     }
+    setGpsError('')
     setGpsLoading(true)
     navigator.geolocation.getCurrentPosition(
       (pos) => {
@@ -356,15 +372,31 @@ export default function SelfServiceOrderPage() {
         } else {
           setDistanceKm(1.0)
         }
+        setGpsError('')
         setGpsLoading(false)
       },
       () => {
-        alert('Gagal mengambil lokasi GPS. Pastikan izin lokasi diaktifkan.')
+        if (!silent) {
+          setGpsError('Gagal mengambil lokasi GPS. Pastikan izin lokasi di browser diaktifkan lalu coba lagi.')
+        }
         setGpsLoading(false)
       },
       { enableHighAccuracy: true, timeout: 10000 }
     )
   }
+
+  // Auto-request GPS once when opening Delivery checkout if location is not locked yet
+  useEffect(() => {
+    if (
+      checkoutOpen &&
+      orderMode === 'delivery' &&
+      !addingMore &&
+      (!mapsUrl || distanceKm == null) &&
+      !gpsLoading
+    ) {
+      handleGetGps(true)
+    }
+  }, [checkoutOpen, orderMode, addingMore])
 
   async function handleApplyVoucher() {
     const res = await validateVoucherCode(
@@ -429,14 +461,37 @@ export default function SelfServiceOrderPage() {
     )
   }
 
+  async function handleSelectPaymentProof(e) {
+    const file = e.target.files?.[0]
+    if (!file) return
+    setProofError('')
+    setCompressingProof(true)
+    try {
+      const compressed = await compressPaymentProofImage(file)
+      setProofPreview(compressed)
+    } catch (err) {
+      setProofError(err.message || 'Gagal memproses foto bukti bayar')
+      setProofPreview('')
+    } finally {
+      setCompressingProof(false)
+      e.target.value = ''
+    }
+  }
+
   async function handleClaimQrisPaid() {
     if (!activeOrder || claimingPaid) return
+    if (!proofPreview) {
+      setProofError('Silakan upload foto / screenshot bukti bayar terlebih dahulu.')
+      return
+    }
+    setProofError('')
     setClaimingPaid(true)
     try {
-      const updated = await claimQrisPaid(activeOrder)
+      const updated = await claimQrisPaid(activeOrder, proofPreview)
       if (updated) {
         setActiveOrder(updated)
         localStorage.setItem(orderStorageKey, JSON.stringify(updated))
+        setProofPreview('')
       }
     } catch (err) {
       alert(`Gagal mengirim konfirmasi bayar: ${err.message}`)
@@ -448,6 +503,10 @@ export default function SelfServiceOrderPage() {
   async function handleSubmitOrder(e) {
     e.preventDefault()
     if (cart.length === 0) return
+    if (orderMode === 'delivery' && !addingMore && (!mapsUrl || distanceKm == null)) {
+      setGpsError('Titik lokasi GPS wajib diambil terlebih dahulu untuk menghitung jarak & ongkir.')
+      return
+    }
     if (orderMode === 'delivery' && deliveryCalc.outOfRange) {
       alert(`Maaf, jarak lokasi (${distanceKm} km) melebihi batas maksimal delivery (${menu?.maxDeliveryKm} km).`)
       return
@@ -740,15 +799,24 @@ export default function SelfServiceOrderPage() {
                     style={{
                       display: 'flex',
                       justifyContent: 'space-between',
-                      padding: '3px 0',
+                      alignItems: 'flex-start',
+                      gap: 8,
+                      padding: '4px 0',
                       color: '#334155',
                     }}
                   >
-                    <span>
-                      {it.qty}x {it.name}{' '}
-                      {it.temp && it.temp !== 'None' ? `(${it.temp})` : ''}
-                    </span>
-                    <strong>
+                    <div>
+                      <div>
+                        {it.qty}x {it.name}{' '}
+                        {it.temp && it.temp !== 'None' ? `(${it.temp})` : ''}
+                      </div>
+                      {Array.isArray(it.selectedAddons) && it.selectedAddons.length > 0 && (
+                        <div style={{ fontSize: 11.5, color: '#64748b', marginTop: 1 }}>
+                          + {it.selectedAddons.map((a) => `${a.qty && a.qty > 1 ? `${a.qty}x ` : ''}${a.name}`).join(', ')}
+                        </div>
+                      )}
+                    </div>
+                    <strong style={{ whiteSpace: 'nowrap' }}>
                       {formatRp((it.unitPrice || it.price || 0) * (it.qty || 1))}
                     </strong>
                   </div>
@@ -901,29 +969,125 @@ export default function SelfServiceOrderPage() {
                         </div>
 
                         {payStatus === 'unpaid' ? (
-                          <button
-                            type="button"
-                            className="ss-submit-btn"
-                            disabled={claimingPaid}
-                            onClick={async () => {
-                              setClaimingPaid(true)
-                              try {
-                                const updated = await claimQrisPaid(activeOrder)
-                                setActiveOrder(updated)
-                                localStorage.setItem(orderStorageKey, JSON.stringify(updated))
-                              } finally {
-                                setClaimingPaid(false)
-                              }
-                            }}
-                          >
-                            {claimingPaid ? 'Mengirim Konfirmasi...' : 'Saya Sudah Transfer'}
-                          </button>
+                          <div style={{ width: '100%', display: 'flex', flexDirection: 'column', gap: 10 }}>
+                            <div
+                              style={{
+                                width: '100%',
+                                background: '#f8fafc',
+                                border: '1.5px dashed #94a3b8',
+                                borderRadius: 12,
+                                padding: 12,
+                                textAlign: 'center',
+                              }}
+                            >
+                              <div style={{ fontSize: 12, fontWeight: 700, color: '#0f172a', marginBottom: 6 }}>
+                                Upload Bukti Transfer (Wajib)
+                              </div>
+                              {proofPreview ? (
+                                <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 8 }}>
+                                  <img
+                                    src={proofPreview}
+                                    alt="Preview Bukti Transfer"
+                                    style={{
+                                      maxWidth: '100%',
+                                      maxHeight: 220,
+                                      borderRadius: 10,
+                                      border: '1px solid #cbd5e1',
+                                      objectFit: 'contain',
+                                    }}
+                                  />
+                                  <label
+                                    style={{
+                                      display: 'inline-flex',
+                                      alignItems: 'center',
+                                      gap: 5,
+                                      fontSize: 12,
+                                      fontWeight: 700,
+                                      color: '#0f766e',
+                                      cursor: 'pointer',
+                                    }}
+                                  >
+                                    <Upload size={13} /> Ganti Foto Bukti
+                                    <input
+                                      type="file"
+                                      accept="image/*"
+                                      onChange={handleSelectPaymentProof}
+                                      style={{ display: 'none' }}
+                                    />
+                                  </label>
+                                </div>
+                              ) : (
+                                <label
+                                  style={{
+                                    display: 'inline-flex',
+                                    alignItems: 'center',
+                                    justifyContent: 'center',
+                                    gap: 6,
+                                    background: '#ffffff',
+                                    border: '1px solid #cbd5e1',
+                                    borderRadius: 10,
+                                    padding: '9px 14px',
+                                    fontSize: 12.5,
+                                    fontWeight: 700,
+                                    color: '#0f172a',
+                                    cursor: 'pointer',
+                                  }}
+                                >
+                                  <Upload size={15} color="#0f766e" />
+                                  {compressingProof ? 'Memproses Foto...' : 'Pilih / Foto Bukti Transfer'}
+                                  <input
+                                    type="file"
+                                    accept="image/*"
+                                    onChange={handleSelectPaymentProof}
+                                    style={{ display: 'none' }}
+                                  />
+                                </label>
+                              )}
+                              {proofError && (
+                                <div style={{ fontSize: 11.5, color: '#dc2626', fontWeight: 600, marginTop: 6 }}>
+                                  {proofError}
+                                </div>
+                              )}
+                            </div>
+
+                            <button
+                              type="button"
+                              className="ss-submit-btn"
+                              disabled={claimingPaid || compressingProof || !proofPreview}
+                              onClick={handleClaimQrisPaid}
+                              style={{
+                                opacity: !proofPreview ? 0.55 : 1,
+                              }}
+                            >
+                              {claimingPaid ? 'Mengirim Bukti Bayar...' : '✅ Kirim Bukti & Konfirmasi Transfer'}
+                            </button>
+                          </div>
                         ) : (
-                          <div style={{ fontSize: 12, color: '#1d4ed8', fontWeight: 600 }}>
-                            Konfirmasi terkirim. Kasir sedang mengecek transfer kamu.
+                          <div style={{ width: '100%', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 8 }}>
+                            <div style={{ fontSize: 12, color: '#1d4ed8', fontWeight: 600 }}>
+                              Bukti transfer terkirim. Kasir sedang memverifikasi pesananmu.
+                            </div>
+                            {getOrderPaymentProof(activeOrder) && (
+                              <img
+                                src={getOrderPaymentProof(activeOrder)}
+                                alt="Bukti Transfer"
+                                style={{
+                                  maxWidth: '100%',
+                                  maxHeight: 180,
+                                  borderRadius: 10,
+                                  border: '1px solid #cbd5e1',
+                                  objectFit: 'contain',
+                                }}
+                              />
+                            )}
                           </div>
                         )}
                       </>
+                    )}
+                    {payStatus === 'paid' && getOrderPaymentProof(activeOrder) && (
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12, color: '#047857', fontWeight: 600 }}>
+                        <ImageIcon size={14} /> Pembayaran telah dikonfirmasi kasir
+                      </div>
                     )}
                   </div>
                 )
@@ -1003,23 +1167,130 @@ export default function SelfServiceOrderPage() {
                           </>
                         )}
 
-                        {payStatus === 'unpaid' && (
-                          <button
-                            type="button"
-                            className="ss-submit-btn"
-                            disabled={claimingPaid}
-                            onClick={handleClaimQrisPaid}
-                            style={{
-                              background:
-                                'linear-gradient(135deg, #10b981 0%, #059669 100%)',
-                            }}
-                          >
-                            {claimingPaid
-                              ? 'Mengirim Konfirmasi...'
-                              : '✅ Saya Sudah Bayar QRIS'}
-                          </button>
+                        {payStatus === 'unpaid' ? (
+                          <div style={{ width: '100%', display: 'flex', flexDirection: 'column', gap: 10 }}>
+                            <div
+                              style={{
+                                width: '100%',
+                                background: '#f8fafc',
+                                border: '1.5px dashed #94a3b8',
+                                borderRadius: 12,
+                                padding: 12,
+                                textAlign: 'center',
+                              }}
+                            >
+                              <div style={{ fontSize: 12, fontWeight: 700, color: '#0f172a', marginBottom: 6 }}>
+                                Upload Bukti Bayar QRIS (Wajib)
+                              </div>
+                              {proofPreview ? (
+                                <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 8 }}>
+                                  <img
+                                    src={proofPreview}
+                                    alt="Preview Bukti QRIS"
+                                    style={{
+                                      maxWidth: '100%',
+                                      maxHeight: 220,
+                                      borderRadius: 10,
+                                      border: '1px solid #cbd5e1',
+                                      objectFit: 'contain',
+                                    }}
+                                  />
+                                  <label
+                                    style={{
+                                      display: 'inline-flex',
+                                      alignItems: 'center',
+                                      gap: 5,
+                                      fontSize: 12,
+                                      fontWeight: 700,
+                                      color: '#0f766e',
+                                      cursor: 'pointer',
+                                    }}
+                                  >
+                                    <Upload size={13} /> Ganti Foto Bukti
+                                    <input
+                                      type="file"
+                                      accept="image/*"
+                                      onChange={handleSelectPaymentProof}
+                                      style={{ display: 'none' }}
+                                    />
+                                  </label>
+                                </div>
+                              ) : (
+                                <label
+                                  style={{
+                                    display: 'inline-flex',
+                                    alignItems: 'center',
+                                    justifyContent: 'center',
+                                    gap: 6,
+                                    background: '#ffffff',
+                                    border: '1px solid #cbd5e1',
+                                    borderRadius: 10,
+                                    padding: '9px 14px',
+                                    fontSize: 12.5,
+                                    fontWeight: 700,
+                                    color: '#0f172a',
+                                    cursor: 'pointer',
+                                  }}
+                                >
+                                  <Upload size={15} color="#0f766e" />
+                                  {compressingProof ? 'Memproses Foto...' : 'Pilih / Screenshot Bukti QRIS'}
+                                  <input
+                                    type="file"
+                                    accept="image/*"
+                                    onChange={handleSelectPaymentProof}
+                                    style={{ display: 'none' }}
+                                  />
+                                </label>
+                              )}
+                              {proofError && (
+                                <div style={{ fontSize: 11.5, color: '#dc2626', fontWeight: 600, marginTop: 6 }}>
+                                  {proofError}
+                                </div>
+                              )}
+                            </div>
+
+                            <button
+                              type="button"
+                              className="ss-submit-btn"
+                              disabled={claimingPaid || compressingProof || !proofPreview}
+                              onClick={handleClaimQrisPaid}
+                              style={{
+                                background:
+                                  'linear-gradient(135deg, #10b981 0%, #059669 100%)',
+                                opacity: !proofPreview ? 0.55 : 1,
+                              }}
+                            >
+                              {claimingPaid
+                                ? 'Mengirim Bukti Bayar...'
+                                : '✅ Kirim Bukti & Konfirmasi Bayar QRIS'}
+                            </button>
+                          </div>
+                        ) : (
+                          <div style={{ width: '100%', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 8 }}>
+                            <div style={{ fontSize: 12, color: '#1d4ed8', fontWeight: 600 }}>
+                              Bukti bayar QRIS terkirim. Kasir sedang memverifikasi pesananmu.
+                            </div>
+                            {getOrderPaymentProof(activeOrder) && (
+                              <img
+                                src={getOrderPaymentProof(activeOrder)}
+                                alt="Bukti Bayar QRIS"
+                                style={{
+                                  maxWidth: '100%',
+                                  maxHeight: 180,
+                                  borderRadius: 10,
+                                  border: '1px solid #cbd5e1',
+                                  objectFit: 'contain',
+                                }}
+                              />
+                            )}
+                          </div>
                         )}
                       </>
+                    )}
+                    {payStatus === 'paid' && getOrderPaymentProof(activeOrder) && (
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12, color: '#047857', fontWeight: 600 }}>
+                        <ImageIcon size={14} /> Pembayaran telah dikonfirmasi kasir
+                      </div>
                     )}
                   </div>
                 )
@@ -1503,18 +1774,35 @@ export default function SelfServiceOrderPage() {
                 </div>
 
                 <div className="ss-field">
+                  <label>Titik Lokasi Pengantaran (Wajib)</label>
                   <button
                     type="button"
-                    onClick={handleGetGps}
+                    onClick={() => handleGetGps(false)}
                     disabled={gpsLoading}
                     style={{
                       display: 'inline-flex',
                       alignItems: 'center',
                       justifyContent: 'center',
                       gap: 6,
-                      border: '1.5px solid #0097b2',
-                      background: 'rgba(0, 151, 178, 0.08)',
-                      color: '#0097b2',
+                      border: `1.5px solid ${
+                        gpsError
+                          ? '#dc2626'
+                          : distanceKm != null && mapsUrl
+                          ? '#10b981'
+                          : '#0097b2'
+                      }`,
+                      background:
+                        gpsError
+                          ? '#fef2f2'
+                          : distanceKm != null && mapsUrl
+                          ? '#ecfdf5'
+                          : 'rgba(0, 151, 178, 0.08)',
+                      color:
+                        gpsError
+                          ? '#dc2626'
+                          : distanceKm != null && mapsUrl
+                          ? '#047857'
+                          : '#0097b2',
                       borderRadius: 12,
                       padding: '10px 12px',
                       fontSize: 13,
@@ -1525,22 +1813,25 @@ export default function SelfServiceOrderPage() {
                     <MapPin size={16} />
                     {gpsLoading
                       ? 'Mengambil Lokasi GPS...'
-                      : distanceKm != null
+                      : distanceKm != null && mapsUrl
                       ? `📍 Lokasi Terkunci (${distanceKm} km) — Update GPS`
-                      : '📍 Ambil Lokasi GPS (Cek Gratis Ongkir < 3 km)'}
+                      : `📍 Ambil Lokasi GPS (Wajib • Gratis < ${menu?.freeDeliveryRadiusKm ?? 3} km)`}
                   </button>
                   <div
                     style={{
                       fontSize: 12,
                       fontWeight: 700,
-                      color: deliveryCalc.outOfRange
-                        ? '#ef4444'
-                        : deliveryCalc.isFree
-                        ? '#10b981'
-                        : '#083344',
+                      color:
+                        gpsError || deliveryCalc.outOfRange
+                          ? '#dc2626'
+                          : deliveryCalc.needsGps
+                          ? '#b45309'
+                          : deliveryCalc.isFree
+                          ? '#10b981'
+                          : '#083344',
                     }}
                   >
-                    {deliveryCalc.label}
+                    {gpsError || deliveryCalc.label}
                   </div>
                 </div>
               </>
@@ -1616,9 +1907,25 @@ export default function SelfServiceOrderPage() {
                   <strong style={{ color: '#111827' }}>{formatRp(cartSubtotal)}</strong>
                 </div>
                 {orderMode === 'delivery' && !addingMore && (
-                  <div style={{ display: 'flex', justifyContent: 'space-between', color: deliveryCalc.isFree ? '#15803d' : '#4b5563' }}>
+                  <div
+                    style={{
+                      display: 'flex',
+                      justifyContent: 'space-between',
+                      color: deliveryCalc.needsGps
+                        ? '#b45309'
+                        : deliveryCalc.isFree
+                        ? '#15803d'
+                        : '#4b5563',
+                    }}
+                  >
                     <span>Ongkir Delivery</span>
-                    <strong>{deliveryCalc.isFree ? 'Gratis' : formatRp(deliveryCalc.fee)}</strong>
+                    <strong>
+                      {deliveryCalc.needsGps
+                        ? 'Ambil GPS dulu'
+                        : deliveryCalc.isFree
+                        ? 'Gratis'
+                        : formatRp(deliveryCalc.fee)}
+                    </strong>
                   </div>
                 )}
                 {discountAmount > 0 && (

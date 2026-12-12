@@ -2,7 +2,7 @@ import { useState, useEffect } from 'react'
 import { db, getAllSettings } from '../../db'
 import { formatRp, formatDateTime, ORDER_STATUS_LABELS, PAYMENT_LABELS, ORDER_TYPE_LABELS, PLATFORM_LABELS } from '../../utils/format'
 import { executePrintReceipt } from '../../utils/print'
-import { Clock, CheckCircle2, Loader2, Coffee, CreditCard, User, Edit2, Printer, Banknote, XCircle, Smartphone } from 'lucide-react'
+import { Clock, CheckCircle2, Loader2, Coffee, CreditCard, User, Edit2, Printer, Banknote, XCircle, Smartphone, Image as ImageIcon, X } from 'lucide-react'
 import { useCartStore } from '../../store/cartStore'
 import { toast } from '../ui'
 import PaymentModal from '../Payment/PaymentModal'
@@ -11,11 +11,13 @@ import {
   PAYMENT_STATUS_META,
   SELF_SERVICE_STATUS,
   fetchActiveSelfServiceOrders,
+  getOrderPaymentProof,
   getOrderPaymentStatus,
   getStoreCode,
   importSelfServiceOrderToPos,
   subscribeSelfServiceOrders,
   updateSelfServiceOrderStatus,
+  verifySelfServiceOrderPaid,
 } from '../../utils/selfService'
 import './Queue.css'
 
@@ -26,6 +28,7 @@ export default function QueuePage({ onNavigate }) {
   const [loading, setLoading] = useState(true)
   const [settings, setSettings] = useState({})
   const [showPayment, setShowPayment] = useState(false)
+  const [previewProof, setPreviewProof] = useState(null)
   const { loadTransaction, clearCart, getTotal, customerName } = useCartStore()
   const storeCode = getStoreCode()
 
@@ -58,9 +61,10 @@ export default function QueuePage({ onNavigate }) {
     setBusySsId(ssOrder.id)
     try {
       await importSelfServiceOrderToPos(ssOrder, isVerifiedPaid)
+      const methodLabel = ssOrder.payment_method === 'transfer' ? 'Transfer' : 'QRIS'
       toast.success(
         isVerifiedPaid
-          ? `Pesanan ${ssOrder.order_code} LUNAS QRIS & masuk antrean Barista! ☕`
+          ? `Pesanan ${ssOrder.order_code} LUNAS ${methodLabel} & langsung masuk antrean Barista! ☕`
           : `Pesanan ${ssOrder.order_code} masuk ke Antrean POS!`
       )
       await Promise.all([loadOrders(), loadSelfService()])
@@ -71,13 +75,54 @@ export default function QueuePage({ onNavigate }) {
     }
   }
 
+  async function handleVerifySelfServicePaid(ssOrder) {
+    if (busySsId) return
+    setBusySsId(ssOrder.id)
+    try {
+      await verifySelfServiceOrderPaid(ssOrder)
+      const methodLabel = ssOrder.payment_method === 'transfer' ? 'Transfer' : 'QRIS'
+      toast.success(`Pembayaran ${methodLabel} ${ssOrder.order_code} dikonfirmasi LUNAS & masuk antrean Barista! ☕`)
+      await Promise.all([loadOrders(), loadSelfService()])
+    } catch (err) {
+      toast.error(`Gagal konfirmasi pembayaran: ${err.message}`)
+    } finally {
+      setBusySsId(null)
+    }
+  }
+
   async function handleUpdateSelfService(orderId, status) {
     if (busySsId) return
     setBusySsId(orderId)
     try {
       await updateSelfServiceOrderStatus(orderId, status)
+      // Sync local POS transaction if completed or canceled
+      if (status === 'completed' || status === 'canceled') {
+        const ssOrder = ssOrders.find((o) => o.id === orderId)
+        const allLocal = await db.transactions
+          .where('status')
+          .anyOf(['waiting_payment', 'on_process'])
+          .toArray()
+        const linked = allLocal.find(
+          (t) =>
+            (t.selfServiceOrderId && t.selfServiceOrderId === orderId) ||
+            (ssOrder?.order_code && (t.receiptNo || '').startsWith(`${ssOrder.order_code}-`))
+        )
+        if (linked) {
+          if (status === 'canceled') {
+            await db.transactions.update(linked.id, { status: 'canceled' })
+          } else if (
+            status === 'completed' &&
+            (getOrderPaymentStatus(ssOrder) === 'paid' || Number(linked.paidAmount || 0) >= Number(linked.total || 0))
+          ) {
+            await db.transactions.update(linked.id, {
+              status: 'delivered',
+              paidAmount: Number(linked.total || ssOrder?.total || 0),
+            })
+          }
+        }
+      }
       toast.success(`Status QR Order diubah ke: ${SELF_SERVICE_STATUS[status]?.label || status}`)
-      await loadSelfService()
+      await Promise.all([loadOrders(), loadSelfService()])
     } catch (err) {
       toast.error(`Gagal memperbarui status: ${err.message}`)
     } finally {
@@ -187,7 +232,17 @@ export default function QueuePage({ onNavigate }) {
               const st = SELF_SERVICE_STATUS[order.status] || SELF_SERVICE_STATUS.pending
               const payStatus = getOrderPaymentStatus(order)
               const payMeta = PAYMENT_STATUS_META[payStatus]
+              const proofUrl = getOrderPaymentProof(order)
               const isDelivery = order.order_mode === 'delivery' || order.table_no === 'Delivery'
+              const isNonCash = order.payment_method === 'qris' || order.payment_method === 'transfer'
+              const payMethodText =
+                order.payment_method === 'qris'
+                  ? '📱 QRIS'
+                  : order.payment_method === 'transfer'
+                  ? '🏦 Transfer'
+                  : isDelivery
+                  ? '💵 COD'
+                  : '💵 Kasir'
               const modeText = ORDER_MODE_LABELS[order.order_mode] || (isDelivery ? '🛵 Delivery' : `🍽️ Meja ${order.table_no}`)
               const cleanNotes = (order.notes || '').replace('[QRIS_PAID_CLAIMED]', '').trim()
               const waNumber = (order.customer_phone || '').replace(/[^0-9]/g, '').replace(/^0/, '62')
@@ -200,7 +255,7 @@ export default function QueuePage({ onNavigate }) {
                     <span style={{ fontSize: 12, fontWeight: 700, color: st.color }}>{st.label}</span>
                   </div>
                   <div className="order-meta" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 6, fontSize: 13, marginBottom: 8 }}>
-                    <span>👤 {order.customer_name} ({order.payment_method === 'qris' ? '📱 QRIS' : isDelivery ? '💵 COD' : '💵 Kasir'})</span>
+                    <span>👤 {order.customer_name} ({payMethodText})</span>
                     <span
                       style={{
                         fontSize: 11,
@@ -241,32 +296,106 @@ export default function QueuePage({ onNavigate }) {
                   )}
                   <div className="order-items-list" style={{ fontSize: 13, marginBottom: 10 }}>
                     {(order.items || []).map((it, idx) => (
-                      <div key={idx}>• {it.qty}x {it.name} {it.temp && it.temp !== 'None' ? `(${it.temp})` : ''}</div>
+                      <div key={idx} style={{ marginBottom: 3 }}>
+                        <div>• {it.qty}x {it.name} {it.temp && it.temp !== 'None' ? `(${it.temp})` : ''}</div>
+                        {Array.isArray(it.selectedAddons) && it.selectedAddons.length > 0 && (
+                          <div style={{ fontSize: 11.5, color: '#d97706', marginLeft: 12 }}>
+                            + {it.selectedAddons.map(a => `${a.qty && a.qty > 1 ? `${a.qty}x ` : ''}${a.name}`).join(', ')}
+                          </div>
+                        )}
+                      </div>
                     ))}
                     {Number(order.discount_amount || 0) > 0 && (
                       <div style={{ color: '#16a34a', fontWeight: 700 }}>🎟️ Voucher {order.voucher_code}: -{formatRp(order.discount_amount)}</div>
                     )}
                     {cleanNotes && <div style={{ color: '#b45309', marginTop: 4 }}>Catatan: {cleanNotes}</div>}
                   </div>
+                  {proofUrl && (
+                    <div
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: 10,
+                        background: '#eff6ff',
+                        border: '1px solid #bfdbfe',
+                        borderRadius: 10,
+                        padding: '8px 10px',
+                        marginBottom: 10,
+                      }}
+                    >
+                      <img
+                        src={proofUrl}
+                        alt={`Bukti bayar ${order.order_code}`}
+                        onClick={() =>
+                          setPreviewProof({
+                            url: proofUrl,
+                            title: `Bukti Bayar • ${order.order_code} (${order.customer_name} — ${formatRp(order.total)})`,
+                          })
+                        }
+                        style={{
+                          width: 48,
+                          height: 48,
+                          borderRadius: 8,
+                          objectFit: 'cover',
+                          border: '1px solid #93c5fd',
+                          cursor: 'pointer',
+                          flexShrink: 0,
+                        }}
+                      />
+                      <div style={{ flex: 1, minWidth: 0 }}>
+                        <div style={{ fontSize: 12, fontWeight: 700, color: '#1e40af' }}>
+                          Bukti Bayar Terlampir
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setPreviewProof({
+                              url: proofUrl,
+                              title: `Bukti Bayar • ${order.order_code} (${order.customer_name} — ${formatRp(order.total)})`,
+                            })
+                          }
+                          style={{
+                            marginTop: 3,
+                            border: 'none',
+                            background: 'transparent',
+                            color: '#2563eb',
+                            fontSize: 12,
+                            fontWeight: 700,
+                            padding: 0,
+                            cursor: 'pointer',
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: 4,
+                          }}
+                        >
+                          <ImageIcon size={13} /> Klik untuk perbesar bukti bayar
+                        </button>
+                      </div>
+                    </div>
+                  )}
                   <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-                    {order.status === 'pending' && order.payment_method === 'qris' && (
+                    {isNonCash && payStatus !== 'paid' && order.status !== 'canceled' && (
                       <button
                         className="btn btn-green"
                         style={{ fontSize: 12, padding: '7px 12px' }}
                         disabled={busySsId === order.id}
-                        onClick={() => handleAcceptSelfService(order, true)}
+                        onClick={() =>
+                          order.status === 'pending'
+                            ? handleAcceptSelfService(order, true)
+                            : handleVerifySelfServicePaid(order)
+                        }
                       >
-                        ✓ Lunas QRIS & Proses
+                        ✓ Konfirmasi Lunas ({order.payment_method === 'transfer' ? 'Transfer' : 'QRIS'}){order.status === 'pending' ? ' & Proses' : ''}
                       </button>
                     )}
-                    {order.status === 'pending' && (
+                    {order.status === 'pending' && (!isNonCash || payStatus === 'unpaid') && (
                       <button
                         className="btn btn-primary"
                         style={{ fontSize: 12, padding: '7px 12px' }}
                         disabled={busySsId === order.id}
                         onClick={() => handleAcceptSelfService(order, false)}
                       >
-                        {order.payment_method === 'qris' ? 'Terima (Belum Bayar)' : '✓ Terima ke POS'}
+                        {isNonCash ? 'Terima (Belum Bayar)' : '✓ Terima ke POS'}
                       </button>
                     )}
                     {order.status === 'preparing' && (
@@ -313,7 +442,7 @@ export default function QueuePage({ onNavigate }) {
               <div className="empty-state">Tidak ada pesanan yang diproses</div>
             ) : (
               processing.map(order => (
-                <OrderCard key={order.id} order={order} onUpdate={updateStatus} onEdit={editOrder} onPrint={printReceipt} />
+                <OrderCard key={order.id} order={order} onUpdate={updateStatus} onEdit={editOrder} onPrint={printReceipt} onPreviewProof={setPreviewProof} />
               ))
             )}
           </div>
@@ -326,7 +455,34 @@ export default function QueuePage({ onNavigate }) {
               <div className="empty-state">Tidak ada pesanan menunggu bayar</div>
             ) : (
               waiting.map(order => (
-                <OrderCard key={order.id} order={order} onUpdate={updateStatus} onEdit={editOrder} onPrint={printReceipt} />
+                <OrderCard
+                  key={order.id}
+                  order={order}
+                  onUpdate={updateStatus}
+                  onEdit={editOrder}
+                  onPrint={printReceipt}
+                  onPreviewProof={setPreviewProof}
+                  onConfirmPaid={async (tx) => {
+                    await db.transactions.update(tx.id, {
+                      status: 'on_process',
+                      paidAmount: Number(tx.total || 0),
+                    })
+                    const linkedSs = ssOrders.find(
+                      (s) =>
+                        (tx.selfServiceOrderId && s.id === tx.selfServiceOrderId) ||
+                        (s.order_code && (tx.receiptNo || '').startsWith(`${s.order_code}-`))
+                    )
+                    if (linkedSs) {
+                      await updateSelfServiceOrderStatus(
+                        linkedSs.id,
+                        linkedSs.status === 'pending' ? 'preparing' : linkedSs.status,
+                        'paid'
+                      )
+                    }
+                    toast.success('Pembayaran dikonfirmasi LUNAS & dipindahkan ke antrean Barista! ☕')
+                    await Promise.all([loadOrders(), loadSelfService()])
+                  }}
+                />
               ))
             )}
           </div>
@@ -344,12 +500,83 @@ export default function QueuePage({ onNavigate }) {
           }}
         />
       )}
+      {previewProof && (
+        <div
+          onClick={() => setPreviewProof(null)}
+          style={{
+            position: 'fixed',
+            inset: 0,
+            background: 'rgba(15, 23, 42, 0.78)',
+            zIndex: 9999,
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            padding: 16,
+          }}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            style={{
+              background: '#ffffff',
+              borderRadius: 16,
+              maxWidth: 520,
+              width: '100%',
+              overflow: 'hidden',
+              boxShadow: '0 24px 60px rgba(0,0,0,0.35)',
+            }}
+          >
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: 10,
+                padding: '12px 16px',
+                borderBottom: '1px solid #e2e8f0',
+              }}
+            >
+              <strong style={{ fontSize: 13.5, color: '#0f172a' }}>{previewProof.title}</strong>
+              <button
+                type="button"
+                onClick={() => setPreviewProof(null)}
+                style={{
+                  border: 'none',
+                  background: '#f1f5f9',
+                  borderRadius: 8,
+                  width: 30,
+                  height: 30,
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  cursor: 'pointer',
+                }}
+              >
+                <X size={16} />
+              </button>
+            </div>
+            <div style={{ padding: 16, background: '#f8fafc', textAlign: 'center' }}>
+              <img
+                src={previewProof.url}
+                alt={previewProof.title}
+                style={{
+                  maxWidth: '100%',
+                  maxHeight: '72vh',
+                  borderRadius: 10,
+                  objectFit: 'contain',
+                }}
+              />
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   )
 }
 
-function OrderCard({ order, onUpdate, onEdit, onPrint }) {
+function OrderCard({ order, onUpdate, onEdit, onPrint, onPreviewProof, onConfirmPaid }) {
   const isWaiting = order.status === 'waiting_payment'
+  const isAlreadyPaid = Number(order.paidAmount || 0) >= Number(order.total || 0) && Number(order.total || 0) > 0
+  const isNonCash = order.paymentMethod === 'qris' || order.paymentMethod === 'transfer'
 
   return (
     <div className={`order-card ${isWaiting ? 'waiting' : 'processing'}`}>
@@ -363,7 +590,23 @@ function OrderCard({ order, onUpdate, onEdit, onPrint }) {
           <User size={13} strokeWidth={2.5} />
           <strong>{order.customerName || 'Tamu'}</strong>
         </div>
-        <span className="payment-tag">{PAYMENT_LABELS[order.paymentMethod]}</span>
+        <div className="flex items-center gap-2">
+          {isAlreadyPaid && (
+            <span
+              style={{
+                fontSize: 10.5,
+                fontWeight: 800,
+                padding: '2px 8px',
+                borderRadius: 999,
+                background: '#d1fae5',
+                color: '#047857',
+              }}
+            >
+              ✓ LUNAS
+            </span>
+          )}
+          <span className="payment-tag">{PAYMENT_LABELS[order.paymentMethod] || order.paymentMethod}</span>
+        </div>
       </div>
 
       <div className="order-items">
@@ -395,6 +638,20 @@ function OrderCard({ order, onUpdate, onEdit, onPrint }) {
           <button className="btn-icon-sq" onClick={() => onPrint(order)} title="Print Struk">
             <Printer size={13} />
           </button>
+          {order.paymentProof && onPreviewProof && (
+            <button
+              className="btn-icon-sq"
+              onClick={() =>
+                onPreviewProof({
+                  url: order.paymentProof,
+                  title: `Bukti Bayar • #${(order.receiptNo || '').split('-')[1] || order.receiptNo || order.id} (${order.customerName || 'Tamu'})`,
+                })
+              }
+              title="Lihat Bukti Bayar"
+            >
+              <ImageIcon size={13} />
+            </button>
+          )}
           <button className="btn-icon-sq danger" onClick={() => onUpdate(order.id, 'canceled')} title="Batalkan Pesanan">
             <XCircle size={13} />
           </button>
@@ -402,13 +659,20 @@ function OrderCard({ order, onUpdate, onEdit, onPrint }) {
         <div className="order-actions">
           {isWaiting ? (
             <div className="flex gap-2">
-              <button className="btn btn-green btn-sm" onClick={() => onEdit(order, true)}>
-                <Banknote size={14} /> Payment
-              </button>
-              {/* <button className="btn btn-green btn-sm" onClick={() => onUpdate(order.id, 'delivered')}>
-                <CheckCircle2 size={14} /> Selesai
-              </button> */}
+              {isNonCash && onConfirmPaid ? (
+                <button className="btn btn-green btn-sm" onClick={() => onConfirmPaid(order)}>
+                  <CheckCircle2 size={14} /> Konfirmasi Lunas
+                </button>
+              ) : (
+                <button className="btn btn-green btn-sm" onClick={() => onEdit(order, true)}>
+                  <Banknote size={14} /> Payment
+                </button>
+              )}
             </div>
+          ) : isAlreadyPaid ? (
+            <button className="btn btn-green btn-sm" onClick={() => onUpdate(order.id, 'delivered')}>
+              <CheckCircle2 size={14} /> Selesai (Lunas)
+            </button>
           ) : (
             <button className="btn btn-blue btn-sm" onClick={() => onUpdate(order.id, 'waiting_payment')}>
               <CheckCircle2 size={14} /> Selesai Dibuat

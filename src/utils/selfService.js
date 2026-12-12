@@ -52,7 +52,13 @@ export function computeDeliveryFee(distanceKm, menuConfig) {
   const maxKm = Number(menuConfig?.maxDeliveryKm ?? 10)
 
   if (distanceKm == null) {
-    return { fee: 0, isFree: true, outOfRange: false, label: `Gratis < ${freeRadius} km` }
+    return {
+      fee: 0,
+      isFree: false,
+      needsGps: true,
+      outOfRange: false,
+      label: `Wajib ambil lokasi GPS (Gratis ongkir < ${freeRadius} km)`,
+    }
   }
   if (maxKm > 0 && distanceKm > maxKm) {
     return {
@@ -542,7 +548,7 @@ export async function appendItemsToSelfServiceOrder(existingOrder, newItems, ext
 
 export const PAYMENT_STATUS_META = {
   unpaid: { label: 'Belum Bayar', bg: '#fef3c7', color: '#b45309' },
-  claimed_paid: { label: 'Klaim Sudah Bayar QRIS (Cek Mutasi)', bg: '#dbeafe', color: '#1d4ed8' },
+  claimed_paid: { label: 'Bukti Bayar Terkirim (Cek Kasir)', bg: '#dbeafe', color: '#1d4ed8' },
   paid: { label: 'LUNAS ✓', bg: '#d1fae5', color: '#047857' },
 }
 
@@ -554,19 +560,80 @@ export function getOrderPaymentStatus(order) {
   return 'unpaid'
 }
 
-export async function claimQrisPaid(order) {
-  // Try updating payment_status column first; fall back to notes tag if column not migrated yet
-  const { data, error } = await supabase
+export function getOrderPaymentProof(order) {
+  return order?.payment_proof || ''
+}
+
+/**
+ * Compress an uploaded image File into a lightweight JPEG data URL (~50-120 KB)
+ * so customers can upload payment screenshots/photos quickly on mobile.
+ */
+export function compressPaymentProofImage(file, maxWidth = 960, quality = 0.72) {
+  return new Promise((resolve, reject) => {
+    if (!file) {
+      reject(new Error('File gambar tidak ditemukan'))
+      return
+    }
+    if (!file.type || !file.type.startsWith('image/')) {
+      reject(new Error('File harus berupa gambar (JPG/PNG/WEBP)'))
+      return
+    }
+    const reader = new FileReader()
+    reader.onerror = () => reject(new Error('Gagal membaca file gambar'))
+    reader.onload = () => {
+      const img = new Image()
+      img.onerror = () => reject(new Error('Format gambar tidak valid'))
+      img.onload = () => {
+        const scale = img.width > maxWidth ? maxWidth / img.width : 1
+        const w = Math.max(1, Math.round(img.width * scale))
+        const h = Math.max(1, Math.round(img.height * scale))
+        const canvas = document.createElement('canvas')
+        canvas.width = w
+        canvas.height = h
+        const ctx = canvas.getContext('2d')
+        ctx.fillStyle = '#ffffff'
+        ctx.fillRect(0, 0, w, h)
+        ctx.drawImage(img, 0, 0, w, h)
+        const dataUrl = canvas.toDataURL('image/jpeg', quality)
+        resolve(dataUrl)
+      }
+      img.src = reader.result
+    }
+    reader.readAsDataURL(file)
+  })
+}
+
+export async function claimQrisPaid(order, paymentProof = '') {
+  const methodLabel =
+    order?.payment_method === 'transfer' ? 'Transfer' : 'QRIS'
+
+  // Try updating payment_status + payment_proof first
+  const fullPatch = { payment_status: 'claimed_paid' }
+  if (paymentProof) fullPatch.payment_proof = paymentProof
+
+  let { data, error } = await supabase
     .from('self_service_orders')
-    .update({ payment_status: 'claimed_paid' })
+    .update(fullPatch)
     .eq('id', order.id)
     .select()
     .single()
 
+  // Graceful fallback if payment_proof column hasn't been migrated in Supabase yet
+  if (error && paymentProof && error.message?.includes('column')) {
+    const retry = await supabase
+      .from('self_service_orders')
+      .update({ payment_status: 'claimed_paid' })
+      .eq('id', order.id)
+      .select()
+      .single()
+    data = retry.data
+    error = retry.error
+  }
+
   if (!error && data) {
     triggerOrderPush(data.store_code, {
       ...data,
-      customer_name: `${data.customer_name} (✅ Sudah Bayar QRIS)`,
+      customer_name: `${data.customer_name} (✅ Bukti Bayar ${methodLabel})`,
     })
     return data
   }
@@ -583,7 +650,7 @@ export async function claimQrisPaid(order) {
   if (fallbackData) {
     triggerOrderPush(fallbackData.store_code, {
       ...fallbackData,
-      customer_name: `${fallbackData.customer_name} (✅ Sudah Bayar QRIS)`,
+      customer_name: `${fallbackData.customer_name} (✅ Bukti Bayar ${methodLabel})`,
     })
   }
   return fallbackData
@@ -611,27 +678,102 @@ export async function updateSelfServiceOrderStatus(orderId, status, paymentStatu
 }
 
 /**
+ * Find an existing local Dexie transaction linked to a Self-Service order
+ * (matches by selfServiceOrderId or receiptNo prefix `${order_code}-`).
+ */
+async function findLocalTransactionForSelfService(ssOrder) {
+  if (!ssOrder) return null
+  const all = await db.transactions
+    .where('status')
+    .anyOf(['waiting_payment', 'on_process'])
+    .toArray()
+  return (
+    all.find(
+      (t) =>
+        (t.selfServiceOrderId && t.selfServiceOrderId === ssOrder.id) ||
+        (ssOrder.order_code && (t.receiptNo || '').startsWith(`${ssOrder.order_code}-`))
+    ) || null
+  )
+}
+
+/**
+ * Mark a Self-Service order as verified PAID (QRIS / Transfer) and move any
+ * hanging local `waiting_payment` transaction straight to `on_process` (Barista).
+ */
+export async function verifySelfServiceOrderPaid(ssOrder) {
+  if (!ssOrder) return null
+  const totalAmount = Number(ssOrder.total || 0)
+  const existing = await findLocalTransactionForSelfService(ssOrder)
+
+  if (existing) {
+    await db.transactions.update(existing.id, {
+      status: existing.status === 'waiting_payment' ? 'on_process' : existing.status,
+      paidAmount: totalAmount || Number(existing.total || 0),
+      paymentMethod: ssOrder.payment_method || existing.paymentMethod,
+      paymentProof: ssOrder.payment_proof || existing.paymentProof || '',
+      selfServiceOrderId: ssOrder.id,
+    })
+    const nextStatus = ssOrder.status === 'pending' ? 'preparing' : ssOrder.status
+    await updateSelfServiceOrderStatus(ssOrder.id, nextStatus, 'paid')
+    return existing.id
+  }
+
+  return importSelfServiceOrderToPos(ssOrder, true)
+}
+
+/**
  * Import a cloud Self-Service order into local Dexie POS queue/transactions
- * so Kasir can process payment (or jump straight to Barista if QRIS is verified paid).
+ * so Kasir can process payment (or jump straight to Barista if QRIS/Transfer is verified paid).
  */
 export async function importSelfServiceOrderToPos(ssOrder, isVerifiedPaid = false) {
-  const receiptNo = `${ssOrder.order_code}-${Date.now().toString().slice(-4)}`
+  const alreadyPaid = isVerifiedPaid || getOrderPaymentStatus(ssOrder) === 'paid'
   const totalAmount = Number(ssOrder.total || 0)
+
+  // Avoid duplicate local transaction if already imported
+  const existing = await findLocalTransactionForSelfService(ssOrder)
+  if (existing) {
+    if (alreadyPaid) {
+      await db.transactions.update(existing.id, {
+        status: existing.status === 'waiting_payment' ? 'on_process' : existing.status,
+        paidAmount: totalAmount || Number(existing.total || 0),
+        paymentProof: ssOrder.payment_proof || existing.paymentProof || '',
+        selfServiceOrderId: ssOrder.id,
+      })
+    }
+    await updateSelfServiceOrderStatus(
+      ssOrder.id,
+      ssOrder.status === 'pending' ? 'preparing' : ssOrder.status,
+      alreadyPaid ? 'paid' : null
+    )
+    return existing.id
+  }
+
+  const isDeliveryMode = ssOrder.order_mode === 'delivery' || ssOrder.table_no === 'Delivery'
+  const isTakeawayMode = ssOrder.order_mode === 'takeaway' || ssOrder.table_no === 'Takeaway'
+  const locationLabel = isDeliveryMode
+    ? 'Delivery'
+    : isTakeawayMode
+    ? 'Takeaway'
+    : `Meja ${ssOrder.table_no}`
+
+  const receiptNo = `${ssOrder.order_code}-${Date.now().toString().slice(-4)}`
   const txId = await db.transactions.add({
     receiptNo,
     createdAt: ssOrder.created_at || new Date().toISOString(),
-    orderType: ssOrder.table_no && ssOrder.table_no !== 'Takeaway' ? 'dine_in' : 'takeaway',
+    orderType: isDeliveryMode ? 'delivery' : isTakeawayMode ? 'takeaway' : 'dine_in',
     platform: 'direct',
     paymentMethod: ssOrder.payment_method || 'cash',
-    status: isVerifiedPaid ? 'on_process' : 'waiting_payment',
-    customerName: `${ssOrder.customer_name} • Meja ${ssOrder.table_no}`,
+    status: alreadyPaid ? 'on_process' : 'waiting_payment',
+    customerName: `${ssOrder.customer_name} • ${locationLabel}`,
     notes: (ssOrder.notes || '').replace('[QRIS_PAID_CLAIMED]', '').trim(),
     subtotal: totalAmount,
     tax: 0,
     discount: 0,
     total: totalAmount,
-    paidAmount: isVerifiedPaid ? totalAmount : 0,
+    paidAmount: alreadyPaid ? totalAmount : 0,
     changeAmount: 0,
+    paymentProof: ssOrder.payment_proof || '',
+    selfServiceOrderId: ssOrder.id,
   })
 
   const items = Array.isArray(ssOrder.items) ? ssOrder.items : []
@@ -657,7 +799,7 @@ export async function importSelfServiceOrderToPos(ssOrder, isVerifiedPaid = fals
   await updateSelfServiceOrderStatus(
     ssOrder.id,
     'preparing',
-    isVerifiedPaid ? 'paid' : null
+    alreadyPaid ? 'paid' : null
   )
   return txId
 }
