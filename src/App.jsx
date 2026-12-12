@@ -3,7 +3,7 @@ import {
   Coffee, BarChart2, Settings, ShoppingBag, 
   Menu, X, Clock, Package, Tag,
   ChevronsLeft, ChevronsRight, PlusCircle, Lock,
-  ArrowRight, ChevronLeft, ShoppingCart, Utensils, Bell
+  ArrowRight, ChevronLeft, ShoppingCart, Utensils, Bell, Share2
 } from 'lucide-react'
 import POSView from './components/POS/POSView'
 import Cart from './components/Cart/Cart'
@@ -26,6 +26,7 @@ import { runDailyAutoBackup } from './utils/autoBackup'
 import { supabase } from './lib/supabase'
 import {
   fetchActiveSelfServiceOrders,
+  getLicenseFeatureFlags,
   getStoreCode,
   playOrderChime,
   requestOrderNotificationPermission,
@@ -218,6 +219,41 @@ function POSApp() {
 
   const timeStr = now.toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' })
   const dateStr = now.toLocaleDateString('id-ID', { weekday: 'long', day: 'numeric', month: 'long' })
+  const featureFlags = getLicenseFeatureFlags()
+
+  async function handleShareOrderLink() {
+    const storeCode = getStoreCode()
+    const orderUrl = `${window.location.origin}/order?store=${encodeURIComponent(storeCode)}&mode=delivery`
+    const shareTitle = `Order Online • ${shopName}`
+    const shareText = `Pesan menu favorit di ${shopName} langsung dari sini:`
+
+    try {
+      if (navigator.share) {
+        await navigator.share({ title: shareTitle, text: shareText, url: orderUrl })
+        return
+      }
+    } catch (err) {
+      if (err?.name === 'AbortError') return
+    }
+
+    try {
+      if (navigator.clipboard && window.isSecureContext) {
+        await navigator.clipboard.writeText(orderUrl)
+      } else {
+        const ta = document.createElement('textarea')
+        ta.value = orderUrl
+        ta.style.position = 'fixed'
+        ta.style.opacity = '0'
+        document.body.appendChild(ta)
+        ta.select()
+        document.execCommand('copy')
+        document.body.removeChild(ta)
+      }
+      toast.success('Link Order berhasil disalin! Siap dibagikan 🔗')
+    } catch {
+      toast.error('Gagal menyalin link order')
+    }
+  }
 
   return (
     <div className="app">
@@ -279,6 +315,35 @@ function POSApp() {
         </nav>
 
         <div className="sidebar-footer">
+          {featureFlags.enableSelfService && (
+            <button
+              type="button"
+              onClick={() => {
+                handleShareOrderLink()
+                setSidebarOpen(false)
+              }}
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                gap: 6,
+                width: '100%',
+                padding: '8px 10px',
+                borderRadius: 'var(--radius-md)',
+                border: '1px solid #10b981',
+                background: 'rgba(16, 185, 129, 0.12)',
+                color: '#059669',
+                fontSize: 12,
+                fontWeight: 700,
+                cursor: 'pointer',
+                marginBottom: 8,
+              }}
+              title="Bagikan Link Order Online"
+            >
+              <Share2 size={14} />
+              {!sidebarCollapsed && <span>Share Link Order</span>}
+            </button>
+          )}
           {notifPerm !== 'granted' && notifPerm !== 'unsupported' && (
             <button
               type="button"
@@ -367,6 +432,28 @@ function POSApp() {
             <span className="brand-name">{shopName}</span>
           </div>
           <div className="topbar-right" style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            {featureFlags.enableSelfService && (
+              <button
+                type="button"
+                onClick={handleShareOrderLink}
+                style={{
+                  border: '1px solid rgba(255,255,255,0.4)',
+                  background: 'rgba(255,255,255,0.16)',
+                  color: '#ffffff',
+                  borderRadius: 8,
+                  padding: '5px 8px',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: 4,
+                  fontSize: 11.5,
+                  fontWeight: 700,
+                  cursor: 'pointer',
+                }}
+                title="Bagikan Link Order"
+              >
+                <Share2 size={14} />
+              </button>
+            )}
             {notifPerm !== 'granted' && notifPerm !== 'unsupported' && (
               <button
                 type="button"

@@ -353,15 +353,7 @@ export default function SelfServiceSettingsCard() {
     <div className="omni-settings-stack">
       {/* Compact Store Status Bar (Dropdown) */}
       <div className="settings-section omni-card" style={{ gap: 12 }}>
-        <div
-          style={{
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            flexWrap: 'wrap',
-            gap: 12,
-          }}
-        >
+        <div className="omni-status-row">
           <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
             <div
               className="omni-icon-badge"
@@ -388,16 +380,12 @@ export default function SelfServiceSettingsCard() {
             </div>
           </div>
 
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', flex: '1 1 280px', justifyContent: 'flex-end' }}>
+          <div className="omni-status-controls">
             <select
-              className="input"
+              className="input omni-status-select"
               value={storeMode}
               onChange={(e) => handleSelectStoreMode(e.target.value)}
               style={{
-                minWidth: 215,
-                maxWidth: 260,
-                fontWeight: 700,
-                fontSize: 13,
                 borderColor:
                   storeMode === 'closed'
                     ? '#fca5a5'
@@ -437,7 +425,7 @@ export default function SelfServiceSettingsCard() {
         </div>
 
         {storeMode === 'auto' && (
-          <div className="omni-fields-grid" style={{ gridTemplateColumns: 'repeat(2, 1fr)' }}>
+          <div className="omni-fields-grid cols-2">
             <div className="input-group">
               <label className="input-label" style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
                 <Clock size={12} /> Jam Buka
@@ -478,17 +466,7 @@ export default function SelfServiceSettingsCard() {
       </div>
 
       {/* Sub-Tabs Navigation: Delivery & QR | Voucher | Banner | Flash Sale */}
-      <div
-        style={{
-          display: 'grid',
-          gridTemplateColumns: 'repeat(auto-fit, minmax(125px, 1fr))',
-          gap: 8,
-          background: '#ffffff',
-          border: '1px solid var(--border)',
-          borderRadius: 12,
-          padding: 6,
-        }}
-      >
+      <div className="omni-subtabs">
         {[
           { id: 'delivery', label: 'Delivery & QR', Icon: Truck },
           {
@@ -515,21 +493,7 @@ export default function SelfServiceSettingsCard() {
               key={id}
               type="button"
               onClick={() => setActiveSubTab(id)}
-              style={{
-                border: 'none',
-                borderRadius: 9,
-                padding: '9px 10px',
-                fontSize: 12.5,
-                fontWeight: 700,
-                cursor: 'pointer',
-                display: 'inline-flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                gap: 6,
-                background: isActive ? '#0f766e' : 'transparent',
-                color: isActive ? '#ffffff' : 'var(--text-secondary)',
-                transition: 'all 0.15s ease',
-              }}
+              className={`omni-subtab-btn ${isActive ? 'active' : ''}`}
             >
               <Icon size={14} />
               <span>{label}</span>
@@ -576,7 +540,7 @@ export default function SelfServiceSettingsCard() {
             gap: 10,
           }}
         >
-          <div className="omni-fields-grid" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(130px, 1fr))' }}>
+          <div className="omni-fields-grid cols-2">
             <div className="input-group">
               <label className="input-label">Kode Voucher</label>
               <input
@@ -649,12 +613,8 @@ export default function SelfServiceSettingsCard() {
             storeVouchers.map((v) => (
               <div
                 key={v.id}
+                className="omni-voucher-item"
                 style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'space-between',
-                  gap: 10,
-                  flexWrap: 'wrap',
                   padding: '9px 12px',
                   borderRadius: 10,
                   background: v.is_active ? '#ffffff' : '#f8fafc',
@@ -690,7 +650,7 @@ export default function SelfServiceSettingsCard() {
                     • Min. belanja {formatRp(v.min_spend || 0)}
                   </div>
                 </div>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                <div className="omni-voucher-actions">
                   <button
                     type="button"
                     className="btn btn-outline btn-sm"
@@ -771,7 +731,7 @@ export default function SelfServiceSettingsCard() {
               gap: 10,
             }}
           >
-            <div className="omni-fields-grid" style={{ gridTemplateColumns: 'repeat(2, 1fr)' }}>
+            <div className="omni-fields-grid cols-2">
               <div className="input-group">
                 <label className="input-label">Judul Banner</label>
                 <input
@@ -876,7 +836,7 @@ export default function SelfServiceSettingsCard() {
             <div style={{ fontSize: 12.5, fontWeight: 700, color: 'var(--text-primary)' }}>
               Jadwal &amp; Produk Flash Sale ({flashSaleItems.length} menu dipilih)
             </div>
-            <div className="omni-fields-grid" style={{ gridTemplateColumns: 'repeat(2, 1fr)' }}>
+            <div className="omni-fields-grid cols-2">
               <div className="input-group">
                 <label className="input-label">Judul Flash Sale</label>
                 <input
@@ -940,11 +900,8 @@ export default function SelfServiceSettingsCard() {
                 return (
                   <div
                     key={prod.id}
+                    className="omni-flash-item"
                     style={{
-                      display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: 'space-between',
-                      gap: 10,
                       padding: '8px 10px',
                       borderRadius: 10,
                       background: checked ? '#fffbeb' : '#ffffff',

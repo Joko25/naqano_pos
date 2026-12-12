@@ -330,6 +330,80 @@
   color: var(--tosca-dark);
 }
 
+.omni-status-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+.omni-status-controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+
+.omni-status-select {
+  min-width: 215px;
+  max-width: 260px;
+  font-weight: 700;
+  font-size: 13px;
+}
+
+.omni-subtabs {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 6px;
+  background: #ffffff;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 6px;
+}
+
+.omni-subtab-btn {
+  border: none;
+  border-radius: 9px;
+  padding: 9px 10px;
+  font-size: 12.5px;
+  font-weight: 700;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  background: transparent;
+  color: var(--text-secondary);
+  transition: all 0.15s ease;
+  white-space: nowrap;
+}
+
+.omni-subtab-btn.active {
+  background: #0f766e;
+  color: #ffffff;
+}
+
+.omni-fields-grid.cols-2 {
+  grid-template-columns: repeat(2, 1fr);
+}
+
+.omni-voucher-item,
+.omni-flash-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.omni-voucher-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
 @media (max-width: 640px) {
   .settings-header {
     flex-direction: column;
@@ -370,8 +444,51 @@
     gap: 12px;
   }
   .omni-toggle-grid,
-  .omni-fields-grid {
+  .omni-fields-grid,
+  .omni-fields-grid.cols-2 {
     grid-template-columns: 1fr;
+  }
+  .omni-status-row {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 10px;
+  }
+  .omni-status-controls {
+    flex-direction: column;
+    align-items: stretch;
+    width: 100%;
+  }
+  .omni-status-select {
+    min-width: 0;
+    max-width: none;
+    width: 100%;
+  }
+  .omni-status-controls .btn {
+    width: 100%;
+    justify-content: center;
+  }
+  .omni-subtabs {
+    grid-template-columns: repeat(2, 1fr);
+    gap: 6px;
+    padding: 5px;
+  }
+  .omni-subtab-btn {
+    padding: 9px 8px;
+    font-size: 12px;
+  }
+  .omni-voucher-item,
+  .omni-flash-item {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 8px;
+  }
+  .omni-voucher-actions {
+    width: 100%;
+    justify-content: flex-end;
+  }
+  .omni-card {
+    padding: 14px;
+    gap: 12px;
   }
   .omni-status-strip {
     flex-direction: column;
