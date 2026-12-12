@@ -15,6 +15,8 @@ import {
   getOrderPaymentStatus,
   getStoreCode,
   importSelfServiceOrderToPos,
+  isOrderReceivedByCustomer,
+  stripInternalOrderTags,
   subscribeSelfServiceOrders,
   updateSelfServiceOrderStatus,
   verifySelfServiceOrderPaid,
@@ -41,7 +43,11 @@ export default function QueuePage({ onNavigate }) {
       loadSelfService()
     }, 10000)
 
-    const unsub = subscribeSelfServiceOrders(storeCode, () => {
+    const unsub = subscribeSelfServiceOrders(storeCode, (payload) => {
+      const row = payload?.new
+      if (row && row.status === 'completed' && isOrderReceivedByCustomer(row)) {
+        toast.success(`✅ Pesanan ${row.order_code} (${row.customer_name}) telah diterima customer!`)
+      }
       loadSelfService()
     })
 
@@ -244,7 +250,8 @@ export default function QueuePage({ onNavigate }) {
                   ? '💵 COD'
                   : '💵 Kasir'
               const modeText = ORDER_MODE_LABELS[order.order_mode] || (isDelivery ? '🛵 Delivery' : `🍽️ Meja ${order.table_no}`)
-              const cleanNotes = (order.notes || '').replace('[QRIS_PAID_CLAIMED]', '').trim()
+              const cleanNotes = stripInternalOrderTags(order.notes)
+              const receivedByCustomer = isOrderReceivedByCustomer(order)
               const waNumber = (order.customer_phone || '').replace(/[^0-9]/g, '').replace(/^0/, '62')
               return (
                 <div key={order.id} className="order-card waiting" style={{ borderLeft: `4px solid ${st.color}` }}>
@@ -252,8 +259,26 @@ export default function QueuePage({ onNavigate }) {
                     <div className="order-receipt-no">
                       {order.order_code} • {modeText}{!isDelivery && order.order_mode === 'dine_in' ? ` (${order.table_no})` : ''}
                     </div>
-                    <span style={{ fontSize: 12, fontWeight: 700, color: st.color }}>{st.label}</span>
+                    <span style={{ fontSize: 12, fontWeight: 700, color: receivedByCustomer ? '#059669' : st.color }}>
+                      {receivedByCustomer ? '✅ Diterima Customer' : st.label}
+                    </span>
                   </div>
+                  {receivedByCustomer && (
+                    <div
+                      style={{
+                        background: '#ecfdf5',
+                        border: '1px solid #6ee7b7',
+                        color: '#047857',
+                        borderRadius: 9,
+                        padding: '6px 10px',
+                        fontSize: 12,
+                        fontWeight: 700,
+                        marginBottom: 8,
+                      }}
+                    >
+                      ✅ Pesanan sudah dikonfirmasi diterima oleh customer
+                    </div>
+                  )}
                   <div className="order-meta" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 6, fontSize: 13, marginBottom: 8 }}>
                     <span>👤 {order.customer_name} ({payMethodText})</span>
                     <span
@@ -374,20 +399,32 @@ export default function QueuePage({ onNavigate }) {
                     </div>
                   )}
                   <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-                    {isNonCash && payStatus !== 'paid' && order.status !== 'canceled' && (
-                      <button
-                        className="btn btn-green"
-                        style={{ fontSize: 12, padding: '7px 12px' }}
-                        disabled={busySsId === order.id}
-                        onClick={() =>
-                          order.status === 'pending'
-                            ? handleAcceptSelfService(order, true)
-                            : handleVerifySelfServicePaid(order)
-                        }
-                      >
-                        ✓ Konfirmasi Lunas ({order.payment_method === 'transfer' ? 'Transfer' : 'QRIS'}){order.status === 'pending' ? ' & Proses' : ''}
-                      </button>
-                    )}
+                    {isNonCash && payStatus !== 'paid' && order.status !== 'canceled' && (() => {
+                      const hasCustomerPaid = payStatus === 'claimed_paid' || Boolean(proofUrl)
+                      return (
+                        <button
+                          className="btn btn-green"
+                          style={{
+                            fontSize: 12,
+                            padding: '7px 12px',
+                            opacity: !hasCustomerPaid ? 0.5 : 1,
+                            cursor: !hasCustomerPaid ? 'not-allowed' : 'pointer',
+                          }}
+                          disabled={busySsId === order.id || !hasCustomerPaid}
+                          title={!hasCustomerPaid ? 'Customer belum membayar / mengupload bukti bayar' : ''}
+                          onClick={() => {
+                            if (!hasCustomerPaid) return
+                            return order.status === 'pending'
+                              ? handleAcceptSelfService(order, true)
+                              : handleVerifySelfServicePaid(order)
+                          }}
+                        >
+                          {hasCustomerPaid
+                            ? `✓ Konfirmasi Lunas (${order.payment_method === 'transfer' ? 'Transfer' : 'QRIS'})${order.status === 'pending' ? ' & Proses' : ''}`
+                            : `⏳ Menunggu Customer Bayar (${order.payment_method === 'transfer' ? 'Transfer' : 'QRIS'})`}
+                        </button>
+                      )
+                    })()}
                     {order.status === 'pending' && (!isNonCash || payStatus === 'unpaid') && (
                       <button
                         className="btn btn-primary"
@@ -418,14 +455,16 @@ export default function QueuePage({ onNavigate }) {
                         ✓ Selesai
                       </button>
                     )}
-                    <button
-                      className="btn btn-outline"
-                      style={{ fontSize: 12, padding: '7px 12px', color: '#ef4444' }}
-                      disabled={busySsId === order.id}
-                      onClick={() => handleUpdateSelfService(order.id, 'canceled')}
-                    >
-                      Tolak
-                    </button>
+                    {order.status !== 'completed' && (
+                      <button
+                        className="btn btn-outline"
+                        style={{ fontSize: 12, padding: '7px 12px', color: '#ef4444' }}
+                        disabled={busySsId === order.id}
+                        onClick={() => handleUpdateSelfService(order.id, 'canceled')}
+                      >
+                        Tolak
+                      </button>
+                    )}
                   </div>
                 </div>
               )
@@ -454,36 +493,53 @@ export default function QueuePage({ onNavigate }) {
             {waiting.length === 0 ? (
               <div className="empty-state">Tidak ada pesanan menunggu bayar</div>
             ) : (
-              waiting.map(order => (
-                <OrderCard
-                  key={order.id}
-                  order={order}
-                  onUpdate={updateStatus}
-                  onEdit={editOrder}
-                  onPrint={printReceipt}
-                  onPreviewProof={setPreviewProof}
-                  onConfirmPaid={async (tx) => {
-                    await db.transactions.update(tx.id, {
-                      status: 'on_process',
-                      paidAmount: Number(tx.total || 0),
-                    })
-                    const linkedSs = ssOrders.find(
-                      (s) =>
-                        (tx.selfServiceOrderId && s.id === tx.selfServiceOrderId) ||
-                        (s.order_code && (tx.receiptNo || '').startsWith(`${s.order_code}-`))
-                    )
-                    if (linkedSs) {
-                      await updateSelfServiceOrderStatus(
-                        linkedSs.id,
-                        linkedSs.status === 'pending' ? 'preparing' : linkedSs.status,
-                        'paid'
-                      )
-                    }
-                    toast.success('Pembayaran dikonfirmasi LUNAS & dipindahkan ke antrean Barista! ☕')
-                    await Promise.all([loadOrders(), loadSelfService()])
-                  }}
-                />
-              ))
+              waiting.map(order => {
+                const linkedSs = ssOrders.find(
+                  (s) =>
+                    (order.selfServiceOrderId && s.id === order.selfServiceOrderId) ||
+                    (s.order_code && (order.receiptNo || '').startsWith(`${s.order_code}-`))
+                )
+                const linkedPayStatus = linkedSs ? getOrderPaymentStatus(linkedSs) : null
+                const linkedProof = linkedSs ? getOrderPaymentProof(linkedSs) : ''
+                const isSelfServiceOrder = Boolean(order.selfServiceOrderId || linkedSs)
+                const customerHasPaid =
+                  Boolean(order.paymentProof || linkedProof) ||
+                  linkedPayStatus === 'claimed_paid' ||
+                  linkedPayStatus === 'paid'
+
+                return (
+                  <OrderCard
+                    key={order.id}
+                    order={order}
+                    isSelfServiceOrder={isSelfServiceOrder}
+                    customerHasPaid={customerHasPaid}
+                    onUpdate={updateStatus}
+                    onEdit={editOrder}
+                    onPrint={printReceipt}
+                    onPreviewProof={setPreviewProof}
+                    onConfirmPaid={async (tx) => {
+                      if (isSelfServiceOrder && !customerHasPaid) {
+                        toast.error('Customer belum membayar / mengupload bukti bayar!')
+                        return
+                      }
+                      await db.transactions.update(tx.id, {
+                        status: 'on_process',
+                        paidAmount: Number(tx.total || 0),
+                        paymentProof: tx.paymentProof || linkedProof || '',
+                      })
+                      if (linkedSs) {
+                        await updateSelfServiceOrderStatus(
+                          linkedSs.id,
+                          linkedSs.status === 'pending' ? 'preparing' : linkedSs.status,
+                          'paid'
+                        )
+                      }
+                      toast.success('Pembayaran dikonfirmasi LUNAS & dipindahkan ke antrean Barista! ☕')
+                      await Promise.all([loadOrders(), loadSelfService()])
+                    }}
+                  />
+                )
+              })
             )}
           </div>
         </div>
@@ -573,7 +629,7 @@ export default function QueuePage({ onNavigate }) {
   )
 }
 
-function OrderCard({ order, onUpdate, onEdit, onPrint, onPreviewProof, onConfirmPaid }) {
+function OrderCard({ order, isSelfServiceOrder = false, customerHasPaid = false, onUpdate, onEdit, onPrint, onPreviewProof, onConfirmPaid }) {
   const isWaiting = order.status === 'waiting_payment'
   const isAlreadyPaid = Number(order.paidAmount || 0) >= Number(order.total || 0) && Number(order.total || 0) > 0
   const isNonCash = order.paymentMethod === 'qris' || order.paymentMethod === 'transfer'
@@ -659,9 +715,20 @@ function OrderCard({ order, onUpdate, onEdit, onPrint, onPreviewProof, onConfirm
         <div className="order-actions">
           {isWaiting ? (
             <div className="flex gap-2">
-              {isNonCash && onConfirmPaid ? (
-                <button className="btn btn-green btn-sm" onClick={() => onConfirmPaid(order)}>
-                  <CheckCircle2 size={14} /> Konfirmasi Lunas
+              {isNonCash && isSelfServiceOrder && onConfirmPaid ? (
+                <button
+                  className="btn btn-green btn-sm"
+                  disabled={!customerHasPaid}
+                  style={
+                    !customerHasPaid
+                      ? { opacity: 0.5, cursor: 'not-allowed' }
+                      : undefined
+                  }
+                  title={!customerHasPaid ? 'Customer belum membayar / upload bukti bayar' : ''}
+                  onClick={() => customerHasPaid && onConfirmPaid(order)}
+                >
+                  <CheckCircle2 size={14} />{' '}
+                  {customerHasPaid ? 'Konfirmasi Lunas' : 'Menunggu Customer Bayar'}
                 </button>
               ) : (
                 <button className="btn btn-green btn-sm" onClick={() => onEdit(order, true)}>

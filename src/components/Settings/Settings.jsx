@@ -114,9 +114,37 @@ export default function Settings({ onLogoChange }) {
 
   const set = (k, v) => setForm(f => ({ ...f, [k]: v }))
 
+const OMNICHANNEL_MANAGED_KEYS = new Set([
+  'deliveryEnabled',
+  'gameEnabled',
+  'shopLat',
+  'shopLng',
+  'freeDeliveryRadiusKm',
+  'deliveryFee',
+  'maxDeliveryKm',
+  'gameVoucherTiers',
+  'gameVoucherMinSpend',
+  'storeIsOpen',
+  'storeHoursEnabled',
+  'storeOpenTime',
+  'storeCloseTime',
+  'storeClosedMessage',
+  'promoBannerEnabled',
+  'promoBannerTitle',
+  'promoBannerSubtitle',
+  'promoBannerVoucherCode',
+  'flashSaleEnabled',
+  'flashSaleTitle',
+  'flashSaleStart',
+  'flashSaleEnd',
+  'flashSaleDays',
+  'flashSaleItems',
+])
+
   async function save() {
     setSaving(true)
     for (const [k, v] of Object.entries(form)) {
+      if (OMNICHANNEL_MANAGED_KEYS.has(k)) continue
       await setSetting(k, v)
     }
     await setSetting('cashiers', JSON.stringify(cashiers))
@@ -130,6 +158,7 @@ export default function Settings({ onLogoChange }) {
     setSyncingCloud(true)
     try {
       for (const [k, v] of Object.entries(form)) {
+        if (OMNICHANNEL_MANAGED_KEYS.has(k)) continue
         await setSetting(k, v)
       }
       await setSetting('cashiers', JSON.stringify(cashiers))

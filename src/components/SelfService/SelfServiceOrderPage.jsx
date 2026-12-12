@@ -24,6 +24,9 @@ import {
   Building2,
   Upload,
   Image as ImageIcon,
+  Zap,
+  Megaphone,
+  Store,
 } from 'lucide-react'
 import { formatRp } from '../../utils/format'
 import { generateDynamicQRIS } from '../../utils/qris'
@@ -37,11 +40,16 @@ import {
   claimQrisPaid,
   compressPaymentProofImage,
   computeDeliveryFee,
+  confirmOrderReceivedByCustomer,
   createSelfServiceOrder,
   fetchPublicMenu,
   fetchSelfServiceOrderById,
+  getFlashSaleState,
   getOrderPaymentProof,
   getOrderPaymentStatus,
+  getProductPricing,
+  getStoreOpenStatus,
+  isOrderReceivedByCustomer,
   playOrderChime,
   subscribeSelfServiceOrders,
   validateVoucherCode,
@@ -197,9 +205,20 @@ export default function SelfServiceOrderPage() {
   const [gameOpen, setGameOpen] = useState(false)
   const [qrisImgUrl, setQrisImgUrl] = useState('')
   const [claimingPaid, setClaimingPaid] = useState(false)
+  const [confirmingReceived, setConfirmingReceived] = useState(false)
   const [proofPreview, setProofPreview] = useState('')
   const [proofError, setProofError] = useState('')
   const [compressingProof, setCompressingProof] = useState(false)
+  const [nowTick, setNowTick] = useState(() => new Date())
+  const [bannerVoucherCopied, setBannerVoucherCopied] = useState(false)
+
+  // Live ticker for Flash Sale countdown & store operating hours
+  useEffect(() => {
+    if (!menu) return
+    const ms = menu.flashSaleEnabled ? 1000 : 30000
+    const id = setInterval(() => setNowTick(new Date()), ms)
+    return () => clearInterval(id)
+  }, [menu?.flashSaleEnabled, menu?.storeHoursEnabled])
 
   useEffect(() => {
     setProofPreview('')
@@ -316,6 +335,16 @@ export default function SelfServiceOrderPage() {
     }
   }, [activeOrder?.id, storeCode, orderStorageKey])
 
+  const storeStatus = useMemo(
+    () => getStoreOpenStatus(menu, nowTick),
+    [menu, nowTick]
+  )
+
+  const flashSale = useMemo(
+    () => getFlashSaleState(menu, nowTick),
+    [menu, nowTick]
+  )
+
   const categories = useMemo(() => {
     if (!menu) return ['Semua']
     return ['Semua', ...menu.categories.map((c) => c.name)]
@@ -323,14 +352,21 @@ export default function SelfServiceOrderPage() {
 
   const filteredProducts = useMemo(() => {
     if (!menu) return []
-    return menu.products.filter((p) => {
+    const matched = menu.products.filter((p) => {
       const matchCat = activeCat === 'Semua' || p.category === activeCat
       const matchSearch =
         !search.trim() ||
         p.name.toLowerCase().includes(search.trim().toLowerCase())
       return matchCat && matchSearch
     })
-  }, [menu, activeCat, search])
+    // Automatically bubble Flash Sale / discounted items to the very top!
+    if (!flashSale.isActive) return matched
+    return [...matched].sort((a, b) => {
+      const aDisc = getProductPricing(a, flashSale).isDiscounted ? 1 : 0
+      const bDisc = getProductPricing(b, flashSale).isDiscounted ? 1 : 0
+      return bDisc - aDisc
+    })
+  }, [menu, activeCat, search, flashSale])
 
   const cartSubtotal = useMemo(
     () => cart.reduce((sum, item) => sum + item.unitPrice * item.qty, 0),
@@ -385,6 +421,19 @@ export default function SelfServiceOrderPage() {
     )
   }
 
+  // Auto-apply voucher when Checkout opens if voucherInput was prefilled (e.g. from Promo Banner or Game)
+  useEffect(() => {
+    if (
+      checkoutOpen &&
+      !addingMore &&
+      voucherInput.trim() &&
+      (!appliedVoucher || appliedVoucher.code !== voucherInput.trim().toUpperCase()) &&
+      cartSubtotal > 0
+    ) {
+      handleApplyVoucher()
+    }
+  }, [checkoutOpen, cartSubtotal])
+
   // Auto-request GPS once when opening Delivery checkout if location is not locked yet
   useEffect(() => {
     if (
@@ -416,15 +465,17 @@ export default function SelfServiceOrderPage() {
   }
 
   function openProductOptions(prod) {
+    if (!storeStatus.isOpen) return
     setSelectedProd(prod)
     setChosenTemp(prod.temp && prod.temp !== 'None' ? prod.temp : 'None')
     setChosenAddons([])
   }
 
   function confirmAddToCart() {
-    if (!selectedProd) return
+    if (!selectedProd || !storeStatus.isOpen) return
+    const pricing = getProductPricing(selectedProd, flashSale)
     const addonTotal = chosenAddons.reduce((s, a) => s + Number(a.price || 0), 0)
-    const unitPrice = Number(selectedProd.priceDirect || 0) + addonTotal
+    const unitPrice = pricing.finalPrice + addonTotal
     const key = `${selectedProd.id}-${chosenTemp}-${chosenAddons
       .map((a) => a.id)
       .sort()
@@ -503,6 +554,10 @@ export default function SelfServiceOrderPage() {
   async function handleSubmitOrder(e) {
     e.preventDefault()
     if (cart.length === 0) return
+    if (!storeStatus.isOpen) {
+      alert(storeStatus.message || 'Maaf, toko sedang tutup saat ini.')
+      return
+    }
     if (orderMode === 'delivery' && !addingMore && (!mapsUrl || distanceKm == null)) {
       setGpsError('Titik lokasi GPS wajib diambil terlebih dahulu untuk menghitung jarak & ongkir.')
       return
@@ -579,6 +634,22 @@ export default function SelfServiceOrderPage() {
     }
   }
 
+  async function handleConfirmOrderReceived() {
+    if (!activeOrder || confirmingReceived) return
+    setConfirmingReceived(true)
+    try {
+      const updated = await confirmOrderReceivedByCustomer(activeOrder)
+      if (updated) {
+        setActiveOrder(updated)
+        localStorage.setItem(orderStorageKey, JSON.stringify(updated))
+      }
+    } catch (err) {
+      alert(`Gagal konfirmasi pesanan diterima: ${err.message}`)
+    } finally {
+      setConfirmingReceived(false)
+    }
+  }
+
   function startNewOrder() {
     setActiveOrder(null)
     setAddingMore(false)
@@ -628,12 +699,20 @@ export default function SelfServiceOrderPage() {
               <div>
                 <div className="ss-shop-name">{menu.shopName}</div>
                 <div className="ss-open-row">
-                  <span className="ss-live-dot" />
+                  <span
+                    className="ss-live-dot"
+                    style={{
+                      background: storeStatus.isOpen ? undefined : '#ef4444',
+                      boxShadow: storeStatus.isOpen ? undefined : '0 0 0 3px rgba(239,68,68,0.28)',
+                    }}
+                  />
                   <span className="ss-table-pill">
                     <Coffee size={11} />{' '}
-                    {orderMode === 'dine_in'
+                    {!storeStatus.isOpen
+                      ? 'Toko Tutup'
+                      : hasTableParam
                       ? `Meja ${tableNo}`
-                      : ORDER_MODE_LABELS[orderMode]}
+                      : 'Buka'}
                   </span>
                 </div>
               </div>
@@ -681,56 +760,31 @@ export default function SelfServiceOrderPage() {
             </div>
           </div>
 
-          {!activeOrder && !addingMore && (
-            hasTableParam ? (
-              <div
-                className="ss-mode-switch"
-                style={{
-                  gridTemplateColumns: menu.deliveryEnabled
-                    ? 'repeat(3, 1fr)'
-                    : 'repeat(2, 1fr)',
-                }}
-              >
-                <button
-                  type="button"
-                  className={`ss-mode-btn ${orderMode === 'dine_in' ? 'active' : ''}`}
-                  onClick={() => setOrderMode('dine_in')}
-                >
-                  <Utensils size={14} /> Dine-In
-                </button>
-                <button
-                  type="button"
-                  className={`ss-mode-btn ${orderMode === 'takeaway' ? 'active' : ''}`}
-                  onClick={() => setOrderMode('takeaway')}
-                >
-                  <ShoppingBag size={14} /> Takeaway
-                </button>
-                {menu.deliveryEnabled && (
-                  <button
-                    type="button"
-                    className={`ss-mode-btn ${orderMode === 'delivery' ? 'active' : ''}`}
-                    onClick={() => setOrderMode('delivery')}
-                  >
-                    <Bike size={14} /> Delivery
-                  </button>
-                )}
-              </div>
-            ) : (
-              menu.deliveryEnabled && (
-                <div
-                  className="ss-mode-switch"
-                  style={{ gridTemplateColumns: '1fr' }}
-                >
-                  <button
-                    type="button"
-                    className="ss-mode-btn active"
-                    onClick={() => setOrderMode('delivery')}
-                  >
-                    <Bike size={14} /> Pesan Antar (Delivery)
-                  </button>
-                </div>
-              )
-            )
+          {!activeOrder && !addingMore && storeStatus.isOpen && menu.deliveryEnabled && (
+            <div
+              style={{
+                marginTop: 8,
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                gap: 6,
+                padding: '5px 10px',
+                borderRadius: 999,
+                background: 'rgba(15, 118, 110, 0.08)',
+                border: '1px solid rgba(15, 118, 110, 0.16)',
+                color: '#0f766e',
+                fontSize: 11.5,
+                fontWeight: 700,
+                whiteSpace: 'nowrap',
+                overflow: 'hidden',
+                textOverflow: 'ellipsis',
+              }}
+            >
+              <Bike size={13} style={{ flexShrink: 0 }} />
+              <span>
+                Gratis ongkir &lt; {menu.freeDeliveryRadiusKm} km • Luar radius {formatRp(menu.deliveryFee)}
+              </span>
+            </div>
           )}
         </div>
       </header>
@@ -752,30 +806,48 @@ export default function SelfServiceOrderPage() {
               {statusMeta.label}
             </div>
 
-            {activeOrder.status !== 'canceled' && (
-              <div className="ss-stepper">
-                {[
-                  { step: 1, label: 'Diterima' },
-                  { step: 2, label: 'Diseduh ☕' },
-                  {
-                    step: 3,
-                    label: isDeliveryOrder ? 'Diantar 🛵' : 'Siap Diambil!',
-                  },
-                ].map((s) => {
-                  const isDone = statusMeta.step > s.step
-                  const isCurrent = statusMeta.step === s.step
-                  return (
-                    <div
-                      key={s.step}
-                      className={`ss-step ${isDone ? 'done' : isCurrent ? 'active' : ''}`}
-                    >
-                      <div className="ss-step-dot">{isDone ? '✓' : s.step}</div>
-                      <span>{s.label}</span>
-                    </div>
-                  )
-                })}
-              </div>
-            )}
+            {activeOrder.status !== 'canceled' && (() => {
+              const isFinished =
+                activeOrder.status === 'completed' || activeOrder.status === 'ready'
+              const steps = [
+                { step: 1, label: 'Diterima' },
+                { step: 2, label: 'Diseduh' },
+                { step: 3, label: isDeliveryOrder ? 'Diantar' : 'Siap Diambil' },
+              ]
+              return (
+                <div className="ss-progress-stepper">
+                  {steps.map((s, idx) => {
+                    const isDone = statusMeta.step > s.step || isFinished
+                    const isCurrent = !isFinished && statusMeta.step === s.step
+                    const lineState =
+                      statusMeta.step > s.step || isFinished
+                        ? 'done'
+                        : statusMeta.step === s.step
+                        ? 'running'
+                        : ''
+                    return (
+                      <div key={s.step} style={{ display: 'contents' }}>
+                        <div
+                          className={`ss-pstep ${
+                            isDone ? 'done' : isCurrent ? 'active' : ''
+                          }`}
+                        >
+                          <div className="ss-pstep-circle">
+                            {isDone ? '✓' : s.step}
+                          </div>
+                          <span className="ss-pstep-label">{s.label}</span>
+                        </div>
+                        {idx < steps.length - 1 && (
+                          <div className="ss-pstep-line">
+                            <div className={`ss-pstep-line-fill ${lineState}`} />
+                          </div>
+                        )}
+                      </div>
+                    )
+                  })}
+                </div>
+              )
+            })()}
 
             {/* Order Items Summary */}
             {Array.isArray(activeOrder.items) && activeOrder.items.length > 0 && (
@@ -1296,6 +1368,40 @@ export default function SelfServiceOrderPage() {
                 )
               })()}
 
+            {/* Customer "Terima Pesanan" Button when order is Ready or Delivering */}
+            {(activeOrder.status === 'ready' || activeOrder.status === 'delivering') && (
+              <button
+                type="button"
+                className="ss-submit-btn"
+                disabled={confirmingReceived}
+                onClick={handleConfirmOrderReceived}
+                style={{
+                  background: 'linear-gradient(135deg, #10b981 0%, #059669 100%)',
+                }}
+              >
+                {confirmingReceived
+                  ? 'Mengonfirmasi...'
+                  : '✅ Terima Pesanan (Sudah Saya Terima)'}
+              </button>
+            )}
+
+            {activeOrder.status === 'completed' && isOrderReceivedByCustomer(activeOrder) && (
+              <div
+                style={{
+                  width: '100%',
+                  background: '#ecfdf5',
+                  border: '1px solid #6ee7b7',
+                  color: '#047857',
+                  borderRadius: 12,
+                  padding: '10px 12px',
+                  fontSize: 12.5,
+                  fontWeight: 700,
+                }}
+              >
+                ✅ Pesanan telah dikonfirmasi diterima. Selamat menikmati! ☕
+              </div>
+            )}
+
             <div style={{ display: 'flex', gap: 10, width: '100%', flexWrap: 'wrap' }}>
               {activeOrder.status !== 'completed' &&
                 activeOrder.status !== 'canceled' && (
@@ -1365,8 +1471,234 @@ export default function SelfServiceOrderPage() {
           </div>
         ) : (
           <>
+            {/* Store Closed Banner */}
+            {!storeStatus.isOpen && (
+              <div
+                style={{
+                  background: '#fef2f2',
+                  border: '1.5px solid #fca5a5',
+                  borderRadius: 14,
+                  padding: '12px 14px',
+                  marginBottom: 12,
+                  display: 'flex',
+                  alignItems: 'flex-start',
+                  gap: 10,
+                  color: '#991b1b',
+                }}
+              >
+                <Store size={20} style={{ flexShrink: 0, marginTop: 2 }} />
+                <div style={{ fontSize: 12.5, lineHeight: 1.5 }}>
+                  <div style={{ fontWeight: 800, fontSize: 13.5, marginBottom: 2 }}>
+                    Toko Sedang Tutup
+                  </div>
+                  <div>{storeStatus.message}</div>
+                </div>
+              </div>
+            )}
+
+            {/* Promo Banner (Configurable in POS Settings) */}
+            {!addingMore &&
+              menu.promoBannerEnabled &&
+              (menu.promoBannerTitle || menu.promoBannerSubtitle) && (
+                <div
+                  style={{
+                    position: 'relative',
+                    overflow: 'hidden',
+                    background: 'linear-gradient(135deg, #064e3b 0%, #0f766e 55%, #0e7490 100%)',
+                    color: '#ffffff',
+                    borderRadius: 16,
+                    padding: '14px 16px',
+                    marginBottom: 12,
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    gap: 12,
+                    boxShadow: '0 8px 22px rgba(15, 118, 110, 0.22)',
+                  }}
+                >
+                  <div
+                    aria-hidden="true"
+                    style={{
+                      position: 'absolute',
+                      top: -28,
+                      right: -20,
+                      width: 110,
+                      height: 110,
+                      borderRadius: '50%',
+                      background: 'radial-gradient(circle, rgba(253,224,71,0.28) 0%, rgba(253,224,71,0) 70%)',
+                      pointerEvents: 'none',
+                    }}
+                  />
+                  <div
+                    aria-hidden="true"
+                    style={{
+                      position: 'absolute',
+                      bottom: -36,
+                      left: -16,
+                      width: 96,
+                      height: 96,
+                      borderRadius: '50%',
+                      background: 'radial-gradient(circle, rgba(153,246,228,0.22) 0%, rgba(153,246,228,0) 70%)',
+                      pointerEvents: 'none',
+                    }}
+                  />
+                  <div style={{ display: 'flex', alignItems: 'flex-start', gap: 11, minWidth: 0, position: 'relative', zIndex: 1 }}>
+                    <div
+                      style={{
+                        width: 36,
+                        height: 36,
+                        borderRadius: 12,
+                        background: 'rgba(255,255,255,0.16)',
+                        border: '1px solid rgba(255,255,255,0.24)',
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        flexShrink: 0,
+                        marginTop: 2,
+                      }}
+                    >
+                      <Sparkles size={17} color="#fde047" />
+                    </div>
+                    <div style={{ minWidth: 0 }}>
+                      <div
+                        style={{
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: 4,
+                          fontSize: 9.5,
+                          fontWeight: 800,
+                          letterSpacing: '0.07em',
+                          textTransform: 'uppercase',
+                          background: 'rgba(253, 224, 71, 0.2)',
+                          color: '#fef08a',
+                          padding: '2px 7px',
+                          borderRadius: 999,
+                          marginBottom: 4,
+                        }}
+                      >
+                        <Megaphone size={10} /> Promo Spesial
+                      </div>
+                      {menu.promoBannerTitle && (
+                        <div style={{ fontSize: 14.5, fontWeight: 800, lineHeight: 1.25 }}>
+                          {menu.promoBannerTitle}
+                        </div>
+                      )}
+                      {menu.promoBannerSubtitle && (
+                        <div style={{ fontSize: 12, color: 'rgba(255,255,255,0.9)', marginTop: 2, lineHeight: 1.4 }}>
+                          {menu.promoBannerSubtitle}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                  {menu.promoBannerVoucherCode && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setVoucherInput(menu.promoBannerVoucherCode)
+                        setVoucherMsg(`🎟️ Voucher ${menu.promoBannerVoucherCode} otomatis terpasang saat checkout!`)
+                        setBannerVoucherCopied(true)
+                        setTimeout(() => setBannerVoucherCopied(false), 2500)
+                      }}
+                      style={{
+                        position: 'relative',
+                        zIndex: 1,
+                        border: 'none',
+                        background: bannerVoucherCopied
+                          ? '#dcfce7'
+                          : 'linear-gradient(135deg, #fef08a 0%, #facc15 100%)',
+                        color: bannerVoucherCopied ? '#15803d' : '#0f172a',
+                        borderRadius: 11,
+                        padding: '8px 12px',
+                        fontSize: 11.5,
+                        fontWeight: 800,
+                        cursor: 'pointer',
+                        whiteSpace: 'nowrap',
+                        flexShrink: 0,
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: 5,
+                        boxShadow: '0 4px 12px rgba(0,0,0,0.18)',
+                      }}
+                    >
+                      <Tag size={12} />
+                      {bannerVoucherCopied ? '✓ Terpasang' : `Pakai ${menu.promoBannerVoucherCode}`}
+                    </button>
+                  )}
+                </div>
+              )}
+
+            {/* Flash Sale Live Countdown Banner or Upcoming Teaser */}
+            {!addingMore && flashSale.isActive && (
+              <div
+                style={{
+                  background: 'linear-gradient(135deg, #f59e0b 0%, #ea580c 100%)',
+                  color: '#ffffff',
+                  borderRadius: 14,
+                  padding: '11px 14px',
+                  marginBottom: 10,
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  gap: 10,
+                  boxShadow: '0 6px 18px rgba(234, 88, 12, 0.24)',
+                }}
+              >
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
+                  <Zap size={18} fill="#fef08a" color="#fef08a" style={{ flexShrink: 0 }} />
+                  <div style={{ minWidth: 0 }}>
+                    <div style={{ fontSize: 13.5, fontWeight: 800, lineHeight: 1.2 }}>
+                      {flashSale.title}
+                    </div>
+                    <div style={{ fontSize: 11.5, opacity: 0.95 }}>
+                      Menu diskon otomatis di urutan paling atas!
+                    </div>
+                  </div>
+                </div>
+                <div
+                  style={{
+                    background: 'rgba(15, 23, 42, 0.28)',
+                    borderRadius: 10,
+                    padding: '5px 10px',
+                    textAlign: 'center',
+                    flexShrink: 0,
+                  }}
+                >
+                  <div style={{ fontSize: 9.5, fontWeight: 700, opacity: 0.9, textTransform: 'uppercase' }}>
+                    Berakhir dlm
+                  </div>
+                  <div style={{ fontSize: 13, fontWeight: 800, fontFamily: 'monospace' }}>
+                    {flashSale.countdownText}
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {!addingMore && !flashSale.isActive && flashSale.isUpcomingToday && (
+              <div
+                style={{
+                  background: '#fffbeb',
+                  border: '1px solid #fde68a',
+                  color: '#92400e',
+                  borderRadius: 12,
+                  padding: '8px 12px',
+                  marginBottom: 10,
+                  fontSize: 12,
+                  fontWeight: 700,
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: 7,
+                }}
+              >
+                <Zap size={14} color="#d97706" style={{ flexShrink: 0 }} />
+                <span>
+                  {flashSale.title} hari ini mulai pukul{' '}
+                  <strong>{flashSale.start} – {flashSale.end}</strong>!
+                </span>
+              </div>
+            )}
+
             {/* Quick Reorder Banner for returning customers */}
-            {!addingMore && orderHistory.length > 0 && (
+            {!addingMore && storeStatus.isOpen && orderHistory.length > 0 && (
               <div
                 style={{
                   background: '#ffffff',
@@ -1418,17 +1750,6 @@ export default function SelfServiceOrderPage() {
                 >
                   <RotateCcw size={12} /> Pesan Lagi
                 </button>
-              </div>
-            )}
-
-            {/* Free Delivery Promo Strip */}
-            {!addingMore && orderMode === 'delivery' && menu.deliveryEnabled && (
-              <div className="ss-promo-banner">
-                <Bike size={16} style={{ flexShrink: 0 }} />
-                <span>
-                  <strong>Gratis Ongkir</strong> jarak di bawah {menu.freeDeliveryRadiusKm} km. Di atas itu tarif flat{' '}
-                  <strong>{formatRp(menu.deliveryFee)}</strong> (maks. {menu.maxDeliveryKm} km).
-                </span>
               </div>
             )}
 
@@ -1491,15 +1812,28 @@ export default function SelfServiceOrderPage() {
               ))}
             </div>
 
-            <div className="ss-grid">
+            <div
+              className="ss-grid"
+              style={
+                !storeStatus.isOpen
+                  ? { filter: 'grayscale(100%)', opacity: 0.78 }
+                  : undefined
+              }
+            >
               {filteredProducts.map((prod) => {
                 const qtyInCart = cart
                   .filter((i) => i.productId === prod.id)
                   .reduce((s, i) => s + i.qty, 0)
+                const pricing = getProductPricing(prod, flashSale)
                 return (
                   <div
                     key={prod.id}
                     className="ss-card"
+                    style={
+                      pricing.isDiscounted
+                        ? { border: '1.5px solid #f59e0b', boxShadow: '0 4px 14px rgba(245, 158, 11, 0.14)' }
+                        : undefined
+                    }
                     onClick={() => openProductOptions(prod)}
                   >
                     <div className="ss-card-media">
@@ -1509,8 +1843,33 @@ export default function SelfServiceOrderPage() {
                         className="ss-card-img"
                         loading="lazy"
                       />
+                      {pricing.isDiscounted && (
+                        <span
+                          style={{
+                            position: 'absolute',
+                            top: 8,
+                            left: 8,
+                            background: 'linear-gradient(135deg, #f59e0b 0%, #ea580c 100%)',
+                            color: '#ffffff',
+                            fontSize: 10.5,
+                            fontWeight: 800,
+                            padding: '3px 7px',
+                            borderRadius: 999,
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: 3,
+                            boxShadow: '0 2px 6px rgba(0,0,0,0.2)',
+                          }}
+                        >
+                          <Zap size={10} fill="#fef08a" color="#fef08a" />
+                          {pricing.discountPercent > 0 ? `-${pricing.discountPercent}%` : 'PROMO'}
+                        </span>
+                      )}
                       {prod.temp && prod.temp !== 'None' && (
-                        <span className="ss-temp">
+                        <span
+                          className="ss-temp"
+                          style={pricing.isDiscounted ? { top: 34 } : undefined}
+                        >
                           {prod.temp === 'Ice' ? '🧊 Ice' : '🔥 Hot'}
                         </span>
                       )}
@@ -1524,10 +1883,31 @@ export default function SelfServiceOrderPage() {
                         <div className="ss-prod-name">{prod.name}</div>
                       </div>
                       <div className="ss-card-foot">
-                        <span className="ss-price">{formatRp(prod.priceDirect)}</span>
+                        <div style={{ display: 'flex', flexDirection: 'column', lineHeight: 1.15 }}>
+                          {pricing.isDiscounted && (
+                            <span
+                              style={{
+                                fontSize: 10.5,
+                                color: '#94a3b8',
+                                textDecoration: 'line-through',
+                                fontWeight: 600,
+                              }}
+                            >
+                              {formatRp(pricing.basePrice)}
+                            </span>
+                          )}
+                          <span
+                            className="ss-price"
+                            style={pricing.isDiscounted ? { color: '#ea580c' } : undefined}
+                          >
+                            {formatRp(pricing.finalPrice)}
+                          </span>
+                        </div>
                         <button
                           type="button"
                           className="ss-add-btn"
+                          disabled={!storeStatus.isOpen}
+                          style={!storeStatus.isOpen ? { opacity: 0.4, cursor: 'not-allowed' } : undefined}
                           onClick={(e) => {
                             e.stopPropagation()
                             openProductOptions(prod)
@@ -1546,7 +1926,7 @@ export default function SelfServiceOrderPage() {
         )}
       </main>
 
-      {(!activeOrder || addingMore) && cartCount > 0 && (
+      {(!activeOrder || addingMore) && storeStatus.isOpen && cartCount > 0 && (
         <div className="ss-cart-bar-wrap">
           <button className="ss-cart-bar" onClick={() => setCheckoutOpen(true)}>
             <span style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
@@ -1578,8 +1958,22 @@ export default function SelfServiceOrderPage() {
                 <div style={{ fontSize: 19, fontWeight: 700 }}>
                   {selectedProd.name}
                 </div>
-                <div style={{ fontSize: 14, fontWeight: 600, color: '#99f6e4' }}>
-                  {formatRp(selectedProd.priceDirect)}
+                <div style={{ fontSize: 14, fontWeight: 600, color: '#99f6e4', display: 'flex', alignItems: 'center', gap: 8 }}>
+                  {(() => {
+                    const p = getProductPricing(selectedProd, flashSale)
+                    return p.isDiscounted ? (
+                      <>
+                        <span style={{ textDecoration: 'line-through', opacity: 0.7, fontSize: 12 }}>
+                          {formatRp(p.basePrice)}
+                        </span>
+                        <span style={{ color: '#fde047', fontWeight: 800 }}>
+                          {formatRp(p.finalPrice)}
+                        </span>
+                      </>
+                    ) : (
+                      formatRp(p.basePrice)
+                    )
+                  })()}
                 </div>
               </div>
               <button
@@ -1647,7 +2041,7 @@ export default function SelfServiceOrderPage() {
             <button className="ss-submit-btn" onClick={confirmAddToCart}>
               Tambah ke Keranjang •{' '}
               {formatRp(
-                Number(selectedProd.priceDirect || 0) +
+                getProductPricing(selectedProd, flashSale).finalPrice +
                   chosenAddons.reduce((s, a) => s + Number(a.price || 0), 0)
               )}
             </button>
@@ -1677,6 +2071,55 @@ export default function SelfServiceOrderPage() {
             </div>
 
             <div className="ss-modal-body-scroll">
+              {/* Order Mode Selector inside Checkout Drawer */}
+              {!addingMore && (
+                <div className="ss-field">
+                  <label>Pilih Jenis Pesanan</label>
+                  <div
+                    style={{
+                      display: 'grid',
+                      gridTemplateColumns: hasTableParam
+                        ? menu.deliveryEnabled
+                          ? 'repeat(3, 1fr)'
+                          : 'repeat(2, 1fr)'
+                        : menu.deliveryEnabled
+                        ? 'repeat(2, 1fr)'
+                        : '1fr',
+                      gap: 8,
+                    }}
+                  >
+                    {hasTableParam && (
+                      <button
+                        type="button"
+                        className={`ss-pay-opt ${orderMode === 'dine_in' ? 'active' : ''}`}
+                        onClick={() => setOrderMode('dine_in')}
+                        style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: 5 }}
+                      >
+                        <Utensils size={14} /> Dine-In
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      className={`ss-pay-opt ${orderMode === 'takeaway' ? 'active' : ''}`}
+                      onClick={() => setOrderMode('takeaway')}
+                      style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: 5 }}
+                    >
+                      <ShoppingBag size={14} /> Takeaway
+                    </button>
+                    {menu.deliveryEnabled && (
+                      <button
+                        type="button"
+                        className={`ss-pay-opt ${orderMode === 'delivery' ? 'active' : ''}`}
+                        onClick={() => setOrderMode('delivery')}
+                        style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: 5 }}
+                      >
+                        <Bike size={14} /> Delivery
+                      </button>
+                    )}
+                  </div>
+                </div>
+              )}
+
               <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
               {cart.map((item) => (
                 <div

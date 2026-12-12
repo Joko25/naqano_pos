@@ -110,6 +110,250 @@ export function parseGameVoucherTiers(raw) {
   return DEFAULT_GAME_VOUCHER_TIERS
 }
 
+export function parseFlashSaleItems(raw) {
+  try {
+    const arr = typeof raw === 'string' ? JSON.parse(raw) : raw
+    if (Array.isArray(arr)) {
+      return arr
+        .filter((it) => it && it.productId != null && Number(it.promoPrice) >= 0)
+        .map((it) => ({
+          productId: Number(it.productId),
+          promoPrice: Math.max(0, Number(it.promoPrice || 0)),
+        }))
+    }
+  } catch {
+    // ignore
+  }
+  return []
+}
+
+function parseTimeToMinutes(hhmm) {
+  const m = String(hhmm || '').match(/^(\d{1,2}):(\d{2})$/)
+  if (!m) return null
+  const h = Number(m[1])
+  const min = Number(m[2])
+  if (h < 0 || h > 23 || min < 0 || min > 59) return null
+  return h * 60 + min
+}
+
+export function formatCountdown(totalSeconds) {
+  const s = Math.max(0, Math.floor(Number(totalSeconds || 0)))
+  const hh = String(Math.floor(s / 3600)).padStart(2, '0')
+  const mm = String(Math.floor((s % 3600) / 60)).padStart(2, '0')
+  const ss = String(s % 60).padStart(2, '0')
+  return `${hh}:${mm}:${ss}`
+}
+
+/**
+ * Evaluate whether store is currently open based on manual toggle + optional operating hours.
+ */
+export function getStoreOpenStatus(menu, now = new Date()) {
+  if (!menu) return { isOpen: true, reason: 'open', hoursLabel: '', message: '' }
+  const openTime = menu.storeOpenTime || '08:00'
+  const closeTime = menu.storeCloseTime || '22:00'
+  const hoursLabel = menu.storeHoursEnabled ? `${openTime} – ${closeTime}` : ''
+  const closedMsg =
+    (menu.storeClosedMessage || '').trim() ||
+    'Maaf, toko sedang tutup saat ini. Silakan kembali lagi saat jam buka ya! ☕'
+
+  if (menu.storeIsOpen === false) {
+    return { isOpen: false, reason: 'manual', hoursLabel, message: closedMsg }
+  }
+
+  if (menu.storeHoursEnabled) {
+    const startMin = parseTimeToMinutes(openTime)
+    const endMin = parseTimeToMinutes(closeTime)
+    if (startMin != null && endMin != null && startMin !== endMin) {
+      const nowMin = now.getHours() * 60 + now.getMinutes()
+      const inRange =
+        startMin < endMin
+          ? nowMin >= startMin && nowMin < endMin
+          : nowMin >= startMin || nowMin < endMin
+      if (!inRange) {
+        return {
+          isOpen: false,
+          reason: 'hours',
+          hoursLabel,
+          message: `Toko buka pukul ${openTime} – ${closeTime}. ${closedMsg}`,
+        }
+      }
+    }
+  }
+
+  return { isOpen: true, reason: 'open', hoursLabel, message: '' }
+}
+
+/**
+ * Evaluate active Flash Sale schedule, countdown, and product promo map.
+ */
+export function getFlashSaleState(menu, now = new Date()) {
+  const empty = {
+    enabled: false,
+    isActive: false,
+    isUpcomingToday: false,
+    title: 'Flash Sale',
+    start: '13:30',
+    end: '16:00',
+    remainingSeconds: 0,
+    countdownText: '',
+    itemMap: new Map(),
+  }
+  if (!menu || !menu.flashSaleEnabled) return empty
+
+  const items = parseFlashSaleItems(menu.flashSaleItems)
+  if (items.length === 0) return empty
+
+  const start = menu.flashSaleStart || '13:30'
+  const end = menu.flashSaleEnd || '16:00'
+  const days = menu.flashSaleDays || 'all'
+  const title = (menu.flashSaleTitle || '').trim() || 'Flash Sale Hari Ini'
+
+  const dow = now.getDay() // 0 Sun .. 6 Sat
+  const dayMatches =
+    days === 'all' ||
+    (days === 'weekday' && dow >= 1 && dow <= 5) ||
+    (days === 'weekend' && (dow === 0 || dow === 6))
+
+  const startMin = parseTimeToMinutes(start)
+  const endMin = parseTimeToMinutes(end)
+  if (!dayMatches || startMin == null || endMin == null) {
+    return { ...empty, enabled: true, title, start, end }
+  }
+
+  const nowSec = now.getHours() * 3600 + now.getMinutes() * 60 + now.getSeconds()
+  const startSec = startMin * 60
+  const endSec = endMin * 60
+
+  let isActive = false
+  let remainingSeconds = 0
+  let isUpcomingToday = false
+
+  if (startSec < endSec) {
+    if (nowSec >= startSec && nowSec < endSec) {
+      isActive = true
+      remainingSeconds = endSec - nowSec
+    } else if (nowSec < startSec) {
+      isUpcomingToday = true
+    }
+  } else if (startSec > endSec) {
+    // Overnight schedule
+    if (nowSec >= startSec) {
+      isActive = true
+      remainingSeconds = 24 * 3600 - nowSec + endSec
+    } else if (nowSec < endSec) {
+      isActive = true
+      remainingSeconds = endSec - nowSec
+    } else {
+      isUpcomingToday = true
+    }
+  }
+
+  const itemMap = new Map()
+  if (isActive) {
+    items.forEach((it) => {
+      itemMap.set(Number(it.productId), it.promoPrice)
+    })
+  }
+
+  return {
+    enabled: true,
+    isActive,
+    isUpcomingToday,
+    title,
+    start,
+    end,
+    remainingSeconds,
+    countdownText: isActive ? formatCountdown(remainingSeconds) : '',
+    itemMap,
+  }
+}
+
+export function getProductPricing(prod, flashSaleState) {
+  const basePrice = Number(prod?.priceDirect || 0)
+  if (!flashSaleState?.isActive || !flashSaleState.itemMap?.has(Number(prod?.id))) {
+    return {
+      basePrice,
+      finalPrice: basePrice,
+      isDiscounted: false,
+      discountPercent: 0,
+    }
+  }
+  const promoPrice = Number(flashSaleState.itemMap.get(Number(prod.id)))
+  if (promoPrice >= basePrice || promoPrice < 0) {
+    return {
+      basePrice,
+      finalPrice: basePrice,
+      isDiscounted: false,
+      discountPercent: 0,
+    }
+  }
+  const discountPercent = basePrice > 0 ? Math.round(((basePrice - promoPrice) / basePrice) * 100) : 0
+  return {
+    basePrice,
+    finalPrice: promoPrice,
+    isDiscounted: true,
+    discountPercent,
+  }
+}
+
+export async function fetchStoreVouchers(storeCode = getStoreCode()) {
+  try {
+    const { data, error } = await supabase
+      .from('vouchers')
+      .select('*')
+      .eq('store_code', storeCode)
+      .order('created_at', { ascending: false })
+    if (error) return []
+    return data || []
+  } catch {
+    return []
+  }
+}
+
+export async function upsertStoreVoucher({
+  storeCode = getStoreCode(),
+  code,
+  discountType = 'fixed',
+  discountValue = 0,
+  minSpend = 0,
+  isActive = true,
+}) {
+  const cleanCode = String(code || '').trim().toUpperCase().replace(/\s+/g, '')
+  if (!cleanCode) throw new Error('Kode voucher wajib diisi')
+  const val = Math.max(0, Number(discountValue || 0))
+  if (val <= 0) throw new Error('Nominal / persen diskon harus lebih dari 0')
+  if (discountType === 'percent' && val > 100) {
+    throw new Error('Diskon persen maksimal 100%')
+  }
+
+  const row = {
+    store_code: storeCode,
+    code: cleanCode,
+    discount_type: discountType === 'percent' ? 'percent' : 'fixed',
+    discount_value: val,
+    min_spend: Math.max(0, Number(minSpend || 0)),
+    is_active: Boolean(isActive),
+  }
+
+  const { data, error } = await supabase
+    .from('vouchers')
+    .upsert(row, { onConflict: 'store_code,code' })
+    .select()
+    .single()
+
+  if (error) throw new Error(error.message)
+  return data
+}
+
+export async function deleteStoreVoucher(voucherId) {
+  if (!voucherId) return
+  const { error } = await supabase
+    .from('vouchers')
+    .delete()
+    .eq('id', voucherId)
+  if (error) throw new Error(error.message)
+}
+
 /**
  * Built-in + Store Game Tier + Cloud voucher validation
  */
@@ -123,6 +367,45 @@ export async function validateVoucherCode(
   const code = (rawCode || '').trim().toUpperCase()
   if (!code) return { valid: false, message: 'Masukkan kode voucher' }
 
+  // 1. Check Cloud `vouchers` table FIRST so Voucher Management is always the single source of truth
+  try {
+    const { data, error } = await supabase
+      .from('vouchers')
+      .select('*')
+      .eq('store_code', storeCode)
+      .eq('code', code)
+      .eq('is_active', true)
+      .maybeSingle()
+
+    if (!error && data) {
+      if (subtotal < Number(data.min_spend || 0)) {
+        return {
+          valid: false,
+          message: `Minimal belanja Rp ${Number(data.min_spend).toLocaleString('id-ID')} untuk voucher ${code}`,
+        }
+      }
+      const discount =
+        data.discount_type === 'percent'
+          ? Math.round((subtotal * Number(data.discount_value || 0)) / 100)
+          : Number(data.discount_value || 0)
+
+      const labelText =
+        data.discount_type === 'percent'
+          ? `Voucher ${code} (-${data.discount_value}%)`
+          : `Voucher ${code} (-Rp ${Number(data.discount_value).toLocaleString('id-ID')})`
+
+      return {
+        valid: true,
+        code,
+        discount: Math.min(discount, subtotal),
+        label: labelText,
+      }
+    }
+  } catch {
+    // fall through to built-in game tiers if offline/unmigrated
+  }
+
+  // 2. Fallback to configured Game Voucher Tiers
   const tiers = parseGameVoucherTiers(gameTiers)
   const minSpend = Math.max(0, Number(gameMinSpend ?? DEFAULT_GAME_VOUCHER_MIN_SPEND))
   const matchedTier = tiers.find((t) => t.code === code && t.discount > 0)
@@ -142,7 +425,7 @@ export async function validateVoucherCode(
     }
   }
 
-  // Backward-compatible legacy BARISTA5K code
+  // 3. Backward-compatible legacy BARISTA5K code
   if (code === 'BARISTA5K') {
     if (subtotal < minSpend) {
       return {
@@ -160,38 +443,7 @@ export async function validateVoucherCode(
     }
   }
 
-  try {
-    const { data, error } = await supabase
-      .from('vouchers')
-      .select('*')
-      .eq('store_code', storeCode)
-      .eq('code', code)
-      .eq('is_active', true)
-      .maybeSingle()
-
-    if (error || !data) {
-      return { valid: false, message: 'Kode voucher tidak ditemukan atau sudah tidak aktif' }
-    }
-    if (subtotal < Number(data.min_spend || 0)) {
-      return {
-        valid: false,
-        message: `Minimal belanja Rp ${Number(data.min_spend).toLocaleString('id-ID')}`,
-      }
-    }
-    const discount =
-      data.discount_type === 'percent'
-        ? Math.round((subtotal * Number(data.discount_value || 0)) / 100)
-        : Number(data.discount_value || 0)
-
-    return {
-      valid: true,
-      code,
-      discount: Math.min(discount, subtotal),
-      label: `Voucher ${code}`,
-    }
-  } catch {
-    return { valid: false, message: 'Gagal memeriksa voucher' }
-  }
+  return { valid: false, message: 'Kode voucher tidak ditemukan atau sudah tidak aktif' }
 }
 
 export function getLicenseFeatureFlags() {
@@ -247,6 +499,7 @@ export async function syncMenuToCloud() {
 
   const gameTiers = parseGameVoucherTiers(settings.gameVoucherTiers)
   const gameMinSpend = Math.max(0, Number(settings.gameVoucherMinSpend ?? DEFAULT_GAME_VOUCHER_MIN_SPEND))
+  const flashSaleItems = parseFlashSaleItems(settings.flashSaleItems)
   const storeConfigEntry = {
     id: '__store_config__',
     isConfig: true,
@@ -255,6 +508,24 @@ export async function syncMenuToCloud() {
     bankHolder: (settings.bankHolder || '').trim(),
     gameVoucherTiers: gameTiers,
     gameVoucherMinSpend: gameMinSpend,
+    // Store Open/Close & Operating Hours
+    storeIsOpen: settings.storeIsOpen !== 'false',
+    storeHoursEnabled: settings.storeHoursEnabled === 'true',
+    storeOpenTime: settings.storeOpenTime || '08:00',
+    storeCloseTime: settings.storeCloseTime || '22:00',
+    storeClosedMessage: (settings.storeClosedMessage || '').trim(),
+    // Promo Banner
+    promoBannerEnabled: settings.promoBannerEnabled === 'true',
+    promoBannerTitle: (settings.promoBannerTitle || '').trim(),
+    promoBannerSubtitle: (settings.promoBannerSubtitle || '').trim(),
+    promoBannerVoucherCode: (settings.promoBannerVoucherCode || '').trim().toUpperCase(),
+    // Scheduled Flash Sale
+    flashSaleEnabled: settings.flashSaleEnabled === 'true',
+    flashSaleTitle: (settings.flashSaleTitle || '').trim() || 'Flash Sale Ngopi Siang',
+    flashSaleStart: settings.flashSaleStart || '13:30',
+    flashSaleEnd: settings.flashSaleEnd || '16:00',
+    flashSaleDays: settings.flashSaleDays || 'all',
+    flashSaleItems,
   }
   const addonsWithConfig = [
     ...activeAddons.filter((a) => !a?.isConfig),
@@ -280,17 +551,23 @@ export async function syncMenuToCloud() {
     updated_at: new Date().toISOString(),
   }
 
-  // Best-effort sync game tier vouchers into `vouchers` table (using only existing schema columns)
+  // Seed missing game tier vouchers without overwriting Voucher Management entries
   try {
-    const voucherRows = gameTiers.map((t) => ({
-      store_code: storeCode,
-      code: t.code,
-      discount_type: 'fixed',
-      discount_value: t.discount,
-      min_spend: gameMinSpend,
-      is_active: t.discount > 0,
-    }))
-    await supabase.from('vouchers').upsert(voucherRows, { onConflict: 'store_code,code' })
+    const voucherRows = gameTiers
+      .filter((t) => t.code && t.discount > 0)
+      .map((t) => ({
+        store_code: storeCode,
+        code: t.code,
+        discount_type: 'fixed',
+        discount_value: t.discount,
+        min_spend: gameMinSpend,
+        is_active: true,
+      }))
+    if (voucherRows.length > 0) {
+      await supabase
+        .from('vouchers')
+        .upsert(voucherRows, { onConflict: 'store_code,code', ignoreDuplicates: true })
+    }
   } catch {
     // ignore if vouchers table not yet migrated
   }
@@ -380,6 +657,24 @@ export async function fetchPublicMenu(storeCode) {
       maxDeliveryKm: Number(data.max_delivery_km ?? 10),
       gameVoucherTiers,
       gameVoucherMinSpend,
+      // Store Open/Close & Operating Hours
+      storeIsOpen: storeConfig.storeIsOpen !== false,
+      storeHoursEnabled: Boolean(storeConfig.storeHoursEnabled),
+      storeOpenTime: storeConfig.storeOpenTime || '08:00',
+      storeCloseTime: storeConfig.storeCloseTime || '22:00',
+      storeClosedMessage: storeConfig.storeClosedMessage || '',
+      // Promo Banner
+      promoBannerEnabled: Boolean(storeConfig.promoBannerEnabled),
+      promoBannerTitle: storeConfig.promoBannerTitle || '',
+      promoBannerSubtitle: storeConfig.promoBannerSubtitle || '',
+      promoBannerVoucherCode: storeConfig.promoBannerVoucherCode || '',
+      // Flash Sale
+      flashSaleEnabled: Boolean(storeConfig.flashSaleEnabled),
+      flashSaleTitle: storeConfig.flashSaleTitle || 'Flash Sale Ngopi Siang',
+      flashSaleStart: storeConfig.flashSaleStart || '13:30',
+      flashSaleEnd: storeConfig.flashSaleEnd || '16:00',
+      flashSaleDays: storeConfig.flashSaleDays || 'all',
+      flashSaleItems: parseFlashSaleItems(storeConfig.flashSaleItems),
       categories: data.categories || [],
       products: data.products || [],
       addons: cleanAddons,
@@ -484,17 +779,70 @@ export async function createSelfServiceOrder({
   return { source: 'cloud', order: data }
 }
 
+export function isOrderReceivedByCustomer(order) {
+  return Boolean((order?.notes || '').includes('[CUSTOMER_RECEIVED]'))
+}
+
+export function stripInternalOrderTags(notes) {
+  return String(notes || '')
+    .replace(/\[QRIS_PAID_CLAIMED\]/g, '')
+    .replace(/\[CUSTOMER_RECEIVED\]/g, '')
+    .trim()
+}
+
+export async function confirmOrderReceivedByCustomer(order) {
+  if (!order?.id) return null
+  const currentNotes = String(order.notes || '')
+  const nextNotes = currentNotes.includes('[CUSTOMER_RECEIVED]')
+    ? currentNotes
+    : [currentNotes.trim(), '[CUSTOMER_RECEIVED]'].filter(Boolean).join(' ')
+
+  const { data, error } = await supabase
+    .from('self_service_orders')
+    .update({
+      status: 'completed',
+      notes: nextNotes,
+    })
+    .eq('id', order.id)
+    .select()
+    .single()
+
+  if (error) throw new Error(error.message)
+
+  if (data) {
+    triggerOrderPush(data.store_code, {
+      ...data,
+      customer_name: `${data.customer_name} (✅ Pesanan Diterima Customer)`,
+    })
+  }
+  return data
+}
+
 export async function fetchActiveSelfServiceOrders(storeCode = getStoreCode()) {
   try {
-    const { data, error } = await supabase
-      .from('self_service_orders')
-      .select('*')
-      .eq('store_code', storeCode)
-      .in('status', ['pending', 'preparing', 'ready', 'delivering'])
-      .order('created_at', { ascending: false })
+    const twoHoursAgo = new Date(Date.now() - 2 * 60 * 60 * 1000).toISOString()
+    const [activeRes, receivedRes] = await Promise.all([
+      supabase
+        .from('self_service_orders')
+        .select('*')
+        .eq('store_code', storeCode)
+        .in('status', ['pending', 'preparing', 'ready', 'delivering'])
+        .order('created_at', { ascending: false }),
+      supabase
+        .from('self_service_orders')
+        .select('*')
+        .eq('store_code', storeCode)
+        .eq('status', 'completed')
+        .ilike('notes', '%[CUSTOMER_RECEIVED]%')
+        .gte('created_at', twoHoursAgo)
+        .order('created_at', { ascending: false })
+        .limit(10),
+    ])
 
-    if (error) return []
-    return data || []
+    const activeList = activeRes.error ? [] : activeRes.data || []
+    const receivedList = receivedRes.error ? [] : receivedRes.data || []
+    const seen = new Set(activeList.map((o) => o.id))
+    return [...activeList, ...receivedList.filter((o) => !seen.has(o.id))]
   } catch {
     return []
   }
@@ -765,7 +1113,7 @@ export async function importSelfServiceOrderToPos(ssOrder, isVerifiedPaid = fals
     paymentMethod: ssOrder.payment_method || 'cash',
     status: alreadyPaid ? 'on_process' : 'waiting_payment',
     customerName: `${ssOrder.customer_name} • ${locationLabel}`,
-    notes: (ssOrder.notes || '').replace('[QRIS_PAID_CLAIMED]', '').trim(),
+    notes: stripInternalOrderTags(ssOrder.notes),
     subtotal: totalAmount,
     tax: 0,
     discount: 0,
