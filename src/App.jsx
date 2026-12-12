@@ -106,13 +106,11 @@ function POSApp() {
           .eq('license_key', stored.key)
           .maybeSingle()
 
-        if (!error && data) {
-          // If license is deactivated or device ID no longer matches (was reset by admin)
-          if (!data.is_active || data.device_id !== stored.deviceId) {
-            localStorage.removeItem('bestari_license')
-            setIsAuthenticated(false)
-            alert('Sesi lisensi telah berakhir atau di-reset. Silakan lakukan aktivasi ulang.')
-          }
+        if (!error && (!data || !data.is_active || data.device_id !== stored.deviceId)) {
+          // If license was renamed/removed, deactivated, or device ID no longer matches (reset by admin)
+          localStorage.removeItem('bestari_license')
+          setIsAuthenticated(false)
+          alert('Sesi lisensi telah berakhir, diubah, atau di-reset. Silakan lakukan aktivasi ulang.')
         }
       } catch (err) {
         // Ignore network errors, remain offline capable
