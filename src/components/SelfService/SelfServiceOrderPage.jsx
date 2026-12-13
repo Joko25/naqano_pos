@@ -101,6 +101,8 @@ export default function SelfServiceOrderPage() {
   const [distanceKm, setDistanceKm] = useState(savedProfile.distanceKm ?? null)
   const [gpsLoading, setGpsLoading] = useState(false)
   const [gpsError, setGpsError] = useState('')
+  const [gpsFallbackOpen, setGpsFallbackOpen] = useState(false)
+  const [skipGpsConfirmed, setSkipGpsConfirmed] = useState(false)
   const [notes, setNotes] = useState('')
   const [paymentMethod, setPaymentMethod] = useState('qris')
   const [submitting, setSubmitting] = useState(false)
@@ -388,36 +390,83 @@ export default function SelfServiceOrderPage() {
   const discountAmount = appliedVoucher?.discount || 0
   const grandTotal = Math.max(0, cartSubtotal + deliveryCalc.fee - discountAmount)
 
-  function handleGetGps(silent = false) {
-    if (!navigator.geolocation) {
-      if (!silent) {
-        setGpsError('Browser kamu tidak mendukung GPS.')
+  function applyCoordinates(lat, lng) {
+    setMapsUrl(`https://maps.google.com/?q=${lat},${lng}`)
+    if (menu?.shopLat != null && menu?.shopLng != null) {
+      const km = calculateDistanceKm(menu.shopLat, menu.shopLng, lat, lng)
+      setDistanceKm(km)
+    } else {
+      setDistanceKm(1.0)
+    }
+    setGpsError('')
+    setGpsFallbackOpen(false)
+    setSkipGpsConfirmed(false)
+    setGpsLoading(false)
+  }
+
+  function handleManualMapsInput(raw) {
+    const val = raw.trim()
+    setMapsUrl(val)
+    setGpsError('')
+    // Auto-extract lat,lng if customer pasted a Google Maps URL containing coordinates
+    const m = val.match(/(?:@|[?&]q=|ll=|!3d)(-?\d{1,3}\.\d+)(?:,|!4d)(-?\d{1,3}\.\d+)/)
+    if (m) {
+      const lat = Number(m[1])
+      const lng = Number(m[2])
+      if (!Number.isNaN(lat) && !Number.isNaN(lng) && menu?.shopLat != null && menu?.shopLng != null) {
+        setDistanceKm(calculateDistanceKm(menu.shopLat, menu.shopLng, lat, lng))
       }
+    }
+  }
+
+  function handleGetGps() {
+    if (!navigator.geolocation) {
+      setGpsError('Browser ini tidak mendukung GPS. Kamu bisa tempel link Google Maps di bawah.')
+      setGpsFallbackOpen(true)
+      return
+    }
+    if (typeof window !== 'undefined' && !window.isSecureContext) {
+      setGpsError('GPS membutuhkan koneksi HTTPS. Kamu bisa tempel link Google Maps atau lanjut via konfirmasi WA.')
+      setGpsFallbackOpen(true)
       return
     }
     setGpsError('')
     setGpsLoading(true)
+
+    const onErrorFinal = (err) => {
+      setGpsLoading(false)
+      setGpsFallbackOpen(true)
+      const isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent || '')
+      if (err?.code === 1) {
+        setGpsError(
+          isIOS
+            ? 'Izin lokasi ditolak di Safari iPhone. Buka Pengaturan iPhone → Privasi & Keamanan → Layanan Lokasi → Situs Web Safari (pilih "Saat Menggunakan App"), atau pakai opsi manual di bawah.'
+            : 'Izin lokasi ditolak oleh browser. Aktifkan izin lokasi lalu coba lagi, atau pakai opsi manual di bawah.'
+        )
+      } else if (err?.code === 3) {
+        setGpsError('Sinyal GPS sedang lemah/timeout (biasanya di dalam ruangan). Coba lagi atau pakai opsi manual di bawah.')
+      } else {
+        setGpsError('Lokasi GPS belum terbaca di perangkat ini. Coba lagi atau pakai opsi manual di bawah.')
+      }
+    }
+
+    // Attempt 1: High accuracy (reusing up to 60s cached CoreLocation fix for iOS Safari speed)
     navigator.geolocation.getCurrentPosition(
-      (pos) => {
-        const lat = pos.coords.latitude
-        const lng = pos.coords.longitude
-        setMapsUrl(`https://maps.google.com/?q=${lat},${lng}`)
-        if (menu?.shopLat != null && menu?.shopLng != null) {
-          const km = calculateDistanceKm(menu.shopLat, menu.shopLng, lat, lng)
-          setDistanceKm(km)
+      (pos) => applyCoordinates(pos.coords.latitude, pos.coords.longitude),
+      (err) => {
+        // On iPhone Safari indoors, high-accuracy often times out (code 3) or is unavailable (code 2).
+        // Automatically retry with Wi-Fi / cell-tower low-accuracy mode!
+        if (err?.code === 2 || err?.code === 3) {
+          navigator.geolocation.getCurrentPosition(
+            (pos) => applyCoordinates(pos.coords.latitude, pos.coords.longitude),
+            onErrorFinal,
+            { enableHighAccuracy: false, timeout: 15000, maximumAge: 300000 }
+          )
         } else {
-          setDistanceKm(1.0)
+          onErrorFinal(err)
         }
-        setGpsError('')
-        setGpsLoading(false)
       },
-      () => {
-        if (!silent) {
-          setGpsError('Gagal mengambil lokasi GPS. Pastikan izin lokasi di browser diaktifkan lalu coba lagi.')
-        }
-        setGpsLoading(false)
-      },
-      { enableHighAccuracy: true, timeout: 10000 }
+      { enableHighAccuracy: true, timeout: 8000, maximumAge: 60000 }
     )
   }
 
@@ -433,19 +482,6 @@ export default function SelfServiceOrderPage() {
       handleApplyVoucher()
     }
   }, [checkoutOpen, cartSubtotal])
-
-  // Auto-request GPS once when opening Delivery checkout if location is not locked yet
-  useEffect(() => {
-    if (
-      checkoutOpen &&
-      orderMode === 'delivery' &&
-      !addingMore &&
-      (!mapsUrl || distanceKm == null) &&
-      !gpsLoading
-    ) {
-      handleGetGps(true)
-    }
-  }, [checkoutOpen, orderMode, addingMore])
 
   async function handleApplyVoucher() {
     const res = await validateVoucherCode(
@@ -558,8 +594,11 @@ export default function SelfServiceOrderPage() {
       alert(storeStatus.message || 'Maaf, toko sedang tutup saat ini.')
       return
     }
-    if (orderMode === 'delivery' && !addingMore && (!mapsUrl || distanceKm == null)) {
-      setGpsError('Titik lokasi GPS wajib diambil terlebih dahulu untuk menghitung jarak & ongkir.')
+    const hasLocationOrFallback =
+      Boolean(mapsUrl && (distanceKm != null || mapsUrl.startsWith('http'))) ||
+      skipGpsConfirmed
+    if (orderMode === 'delivery' && !addingMore && !hasLocationOrFallback) {
+      setGpsError('Titik lokasi GPS wajib diambil terlebih dahulu (atau gunakan opsi manual jika GPS HP bermasalah).')
       return
     }
     if (orderMode === 'delivery' && deliveryCalc.outOfRange) {
@@ -2220,7 +2259,7 @@ export default function SelfServiceOrderPage() {
                   <label>Titik Lokasi Pengantaran (Wajib)</label>
                   <button
                     type="button"
-                    onClick={() => handleGetGps(false)}
+                    onClick={handleGetGps}
                     disabled={gpsLoading}
                     style={{
                       display: 'inline-flex',
@@ -2264,6 +2303,7 @@ export default function SelfServiceOrderPage() {
                     style={{
                       fontSize: 12,
                       fontWeight: 700,
+                      lineHeight: 1.45,
                       color:
                         gpsError || deliveryCalc.outOfRange
                           ? '#dc2626'
@@ -2276,6 +2316,52 @@ export default function SelfServiceOrderPage() {
                   >
                     {gpsError || deliveryCalc.label}
                   </div>
+
+                  {gpsFallbackOpen && !(distanceKm != null && mapsUrl) && (
+                    <div
+                      style={{
+                        marginTop: 6,
+                        padding: 10,
+                        borderRadius: 10,
+                        background: '#f8fafc',
+                        border: '1px solid #cbd5e1',
+                        display: 'flex',
+                        flexDirection: 'column',
+                        gap: 8,
+                      }}
+                    >
+                      <div style={{ fontSize: 11.5, fontWeight: 700, color: '#334155' }}>
+                        Alternatif jika GPS iPhone/Safari terkendala:
+                      </div>
+                      <input
+                        type="url"
+                        placeholder="Tempel link Google Maps / Shareloc (opsional)"
+                        value={mapsUrl}
+                        onChange={(e) => handleManualMapsInput(e.target.value)}
+                      />
+                      <label
+                        style={{
+                          display: 'flex',
+                          alignItems: 'center',
+                          gap: 8,
+                          fontSize: 12,
+                          fontWeight: 600,
+                          color: '#0f172a',
+                          cursor: 'pointer',
+                        }}
+                      >
+                        <input
+                          type="checkbox"
+                          checked={skipGpsConfirmed}
+                          onChange={(e) => {
+                            setSkipGpsConfirmed(e.target.checked)
+                            if (e.target.checked) setGpsError('')
+                          }}
+                        />
+                        <span>Lanjut tanpa titik GPS (konfirmasi alamat &amp; ongkir via WA)</span>
+                      </label>
+                    </div>
+                  )}
                 </div>
               </>
             )}
