@@ -19,17 +19,26 @@ self.addEventListener('push', (event) => {
   }
 
   event.waitUntil(
-    self.registration.showNotification(payload.title, {
-      body: payload.body,
-      icon: '/game/assets/naqano-logo-cropped.png',
-      badge: '/game/assets/naqano-logo-cropped.png',
-      tag: payload.tag || 'naqano-qr-order',
-      renotify: true,
-      silent: false,
-      vibrate: [300, 120, 300, 120, 350],
-      requireInteraction: true,
-      data: { url: payload.url || '/pos' },
-    })
+    self.clients
+      .matchAll({ type: 'window', includeUncontrolled: true })
+      .then((clientList) => {
+        // Avoid duplicate OS push if POS tab is already open & focused
+        const posFocused = clientList.some(
+          (c) => c.focused && c.visibilityState === 'visible' && !c.url.includes('/order')
+        )
+        if (posFocused) return
+        return self.registration.showNotification(payload.title, {
+          body: payload.body,
+          icon: '/game/assets/naqano-logo-cropped.png',
+          badge: '/game/assets/naqano-logo-cropped.png',
+          tag: payload.tag || 'naqano-qr-order',
+          renotify: false,
+          silent: false,
+          vibrate: [300, 120, 300],
+          requireInteraction: true,
+          data: { url: payload.url || '/pos' },
+        })
+      })
   )
 })
 

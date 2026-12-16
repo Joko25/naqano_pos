@@ -162,7 +162,9 @@ function POSApp() {
       toast.info(
         `🔔 Pesanan QR Meja ${order.table_no || ''} (${order.order_code || ''}) masuk!`
       )
-      showOrderNotification(order, () => setPage('queue'))
+      if (document.visibilityState !== 'visible') {
+        showOrderNotification(order, () => setPage('queue'))
+      }
     }
 
     const refreshPendingCount = async () => {

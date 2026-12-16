@@ -4,13 +4,22 @@ import { buildGameIframeSrc, fetchPublicMenu, getStoreCode } from '../../utils/s
 export default function BaristaGamePage() {
   const storeCode = getStoreCode()
   const [menu, setMenu] = useState(null)
+  const [ready, setReady] = useState(false)
 
   useEffect(() => {
-    fetchPublicMenu(storeCode).then((data) => {
-      if (data && !data.notFound) {
-        setMenu(data)
-      }
-    })
+    let active = true
+    fetchPublicMenu(storeCode)
+      .then((data) => {
+        if (active && data && !data.notFound) {
+          setMenu(data)
+        }
+      })
+      .finally(() => {
+        if (active) setReady(true)
+      })
+    return () => {
+      active = false
+    }
   }, [storeCode])
 
   const iframeSrc = buildGameIframeSrc(menu, storeCode)
@@ -56,12 +65,26 @@ export default function BaristaGamePage() {
           🛒 Pesan Kopi Self-Service
         </a>
       </div>
-      <iframe
-        key={iframeSrc}
-        src={iframeSrc}
-        title="NAQANO Barista Rush"
-        style={{ flex: 1, width: '100%', border: 'none', background: '#fff' }}
-      />
+      {ready ? (
+        <iframe
+          src={iframeSrc}
+          title="NAQANO Barista Rush"
+          style={{ flex: 1, width: '100%', border: 'none', background: '#fff' }}
+        />
+      ) : (
+        <div
+          style={{
+            flex: 1,
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            color: '#99f6e4',
+            fontWeight: 700,
+          }}
+        >
+          Memuat Barista Rush... ☕
+        </div>
+      )}
     </div>
   )
 }
