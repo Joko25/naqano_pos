@@ -596,28 +596,34 @@ function endGame() {
   els.finalCombo.textContent = `x${state.bestCombo}`;
   els.finalBest.textContent = state.bestScore;
 
-  // Dynamic point-based reward voucher tiers (from URL ?tiers=CODE:PTS:DISC,...)
+  // Dynamic point-based reward voucher tiers (from URL ?tiers=CODE:PTS:DISC:TYPE,...)
   const urlTiersRaw = new URLSearchParams(window.location.search).get("tiers") || "";
   let voucherTiers = [
-    { code: "BARISTA1", minPoints: 500, discount: 1000 },
-    { code: "BARISTA2", minPoints: 1000, discount: 2000 },
-    { code: "BARISTA3", minPoints: 2000, discount: 5000 },
+    { code: "BARISTA1", minPoints: 500, discount: 1000, discountType: "fixed" },
+    { code: "BARISTA2", minPoints: 1000, discount: 2000, discountType: "fixed" },
+    { code: "BARISTA3", minPoints: 2000, discount: 5000, discountType: "fixed" },
   ];
   if (urlTiersRaw) {
     const parsed = urlTiersRaw
       .split(",")
       .map((part) => {
-        const [code, pts, disc] = part.split(":");
+        const [code, pts, disc, type] = part.split(":");
         return {
           code: (code || "").trim().toUpperCase(),
           minPoints: Number(pts || 0),
           discount: Number(disc || 0),
+          discountType: type === "percent" ? "percent" : "fixed",
         };
       })
       .filter((t) => t.code && t.discount > 0)
       .sort((a, b) => a.minPoints - b.minPoints);
     if (parsed.length > 0) voucherTiers = parsed;
   }
+
+  const formatTierDiscount = (t) =>
+    t.discountType === "percent"
+      ? `${t.discount}%`
+      : `Rp ${t.discount.toLocaleString("id-ID")}`;
 
   let voucherBox = document.getElementById("voucherRewardBox");
   if (!voucherBox) {
@@ -634,14 +640,14 @@ function endGame() {
   const nextTier = voucherTiers.find((t) => state.score < t.minPoints && t.discount > 0);
 
   if (earnedTier) {
-    const discLabel = `Rp ${earnedTier.discount.toLocaleString("id-ID")}`;
+    const discLabel = formatTierDiscount(earnedTier);
     voucherBox.style.display = "flex";
     voucherBox.innerHTML = `
       <div>SELAMAT! Kamu dapat Voucher Diskon ${discLabel}</div>
       <div style="font-family:'JetBrains Mono',monospace;font-size:18px;font-weight:800;letter-spacing:0.08em;color:#0f766e;">${earnedTier.code}</div>
       ${
         nextTier
-          ? `<div style="font-size:11px;font-weight:600;color:#4b5563;">Capai ${nextTier.minPoints.toLocaleString("id-ID")} poin untuk voucher Rp ${nextTier.discount.toLocaleString("id-ID")}</div>`
+          ? `<div style="font-size:11px;font-weight:600;color:#4b5563;">Capai ${nextTier.minPoints.toLocaleString("id-ID")} poin untuk voucher ${formatTierDiscount(nextTier)}</div>`
           : ""
       }
       <button type="button" id="claimVoucherBtn" style="border:none;background:#0f766e;color:#fff;padding:8px 14px;border-radius:8px;font-weight:700;font-size:12px;cursor:pointer;">
@@ -667,7 +673,7 @@ function endGame() {
     voucherBox.style.display = "flex";
     voucherBox.innerHTML = `
       <div style="font-size:12px;color:#4b5563;font-weight:600;">
-        Capai <strong>${nextTier.minPoints.toLocaleString("id-ID")} poin</strong> untuk dapat Voucher Diskon <strong>Rp ${nextTier.discount.toLocaleString("id-ID")}</strong>!
+        Capai <strong>${nextTier.minPoints.toLocaleString("id-ID")} poin</strong> untuk dapat Voucher Diskon <strong>${formatTierDiscount(nextTier)}</strong>!
       </div>
     `;
   } else {

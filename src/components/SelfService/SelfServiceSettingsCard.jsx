@@ -1123,11 +1123,8 @@ export default function SelfServiceSettingsCard() {
                                 ? {
                                     ...t,
                                     code: selectedCode,
-                                    discount: v
-                                      ? v.discount_type === 'percent'
-                                        ? Number(t.discount || 2000)
-                                        : Number(v.discount_value || 0)
-                                      : 0,
+                                    discount: v ? Number(v.discount_value || 0) : 0,
+                                    discountType: v?.discount_type === 'percent' ? 'percent' : 'fixed',
                                   }
                                 : t
                             )

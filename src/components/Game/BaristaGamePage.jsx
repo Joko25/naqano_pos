@@ -1,4 +1,23 @@
+import { useEffect, useState } from 'react'
+import { buildGameIframeSrc, fetchPublicMenu, getStoreCode } from '../../utils/selfService'
+
 export default function BaristaGamePage() {
+  const storeCode = getStoreCode()
+  const [menu, setMenu] = useState(null)
+
+  useEffect(() => {
+    fetchPublicMenu(storeCode).then((data) => {
+      if (data && !data.notFound) {
+        setMenu(data)
+      }
+    })
+  }, [storeCode])
+
+  const iframeSrc = buildGameIframeSrc(menu, storeCode)
+  const orderHref = storeCode
+    ? `/order?store=${encodeURIComponent(storeCode)}&mode=delivery`
+    : '/order'
+
   return (
     <div
       style={{
@@ -21,9 +40,9 @@ export default function BaristaGamePage() {
           fontWeight: 700,
         }}
       >
-        <span>☕ NAQANO Barista Rush</span>
+        <span>☕ {menu?.shopName || 'NAQANO'} Barista Rush</span>
         <a
-          href="/order"
+          href={orderHref}
           style={{
             color: '#fff',
             background: '#0097b2',
@@ -38,7 +57,8 @@ export default function BaristaGamePage() {
         </a>
       </div>
       <iframe
-        src="/game/index.html"
+        key={iframeSrc}
+        src={iframeSrc}
         title="NAQANO Barista Rush"
         style={{ flex: 1, width: '100%', border: 'none', background: '#fff' }}
       />

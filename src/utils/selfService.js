@@ -101,13 +101,26 @@ export function parseGameVoucherTiers(raw) {
           code: String(t.code || `BARISTA${idx + 1}`).trim().toUpperCase(),
           minPoints: Math.max(0, Number(t.minPoints || 0)),
           discount: Math.max(0, Number(t.discount || 0)),
+          discountType: t.discountType === 'percent' ? 'percent' : 'fixed',
         }))
         .sort((a, b) => a.minPoints - b.minPoints)
     }
   } catch {
     // ignore
   }
-  return DEFAULT_GAME_VOUCHER_TIERS
+  return DEFAULT_GAME_VOUCHER_TIERS.map((t) => ({ ...t, discountType: 'fixed' }))
+}
+
+export function buildGameIframeSrc(menu, storeCode) {
+  const activeGameTiers = (menu?.gameVoucherTiers || []).filter((t) => t.code && t.discount > 0)
+  const tiersParam = activeGameTiers
+    .map((t) => `${t.code}:${t.minPoints}:${t.discount}:${t.discountType === 'percent' ? 'percent' : 'fixed'}`)
+    .join(',')
+  return `/game/index.html?shop=${encodeURIComponent(
+    menu?.shopName || 'NAQANO'
+  )}&store=${encodeURIComponent(storeCode || '')}${
+    tiersParam ? `&tiers=${encodeURIComponent(tiersParam)}` : ''
+  }`
 }
 
 export function parseFlashSaleItems(raw) {
@@ -613,12 +626,19 @@ export async function fetchPublicMenu(storeCode) {
   }
 
   try {
-    const { data, error } = await supabase
-      .from('public_menus')
-      .select('*')
-      .eq('store_code', cleanCode)
-      .maybeSingle()
+    const [menuRes, voucherRes] = await Promise.all([
+      supabase
+        .from('public_menus')
+        .select('*')
+        .eq('store_code', cleanCode)
+        .maybeSingle(),
+      supabase
+        .from('vouchers')
+        .select('code, discount_type, discount_value, min_spend, is_active')
+        .eq('store_code', cleanCode),
+    ])
 
+    const { data, error } = menuRes
     if (error || !data || !Array.isArray(data.products) || data.products.length === 0) {
       return { notFound: true, storeCode: cleanCode }
     }
@@ -627,9 +647,29 @@ export async function fetchPublicMenu(storeCode) {
     const storeConfig = rawAddons.find((a) => a?.isConfig) || {}
     const cleanAddons = rawAddons.filter((a) => !a?.isConfig)
 
-    const gameVoucherTiers = storeConfig.gameVoucherTiers
+    const liveVoucherMap = new Map(
+      (voucherRes?.data || []).map((v) => [String(v.code || '').trim().toUpperCase(), v])
+    )
+
+    const rawGameTiers = storeConfig.gameVoucherTiers
       ? parseGameVoucherTiers(storeConfig.gameVoucherTiers)
-      : DEFAULT_GAME_VOUCHER_TIERS
+      : DEFAULT_GAME_VOUCHER_TIERS.map((t) => ({ ...t, discountType: 'fixed' }))
+
+    // Sync live discount value & type from Voucher Management table automatically
+    const gameVoucherTiers = rawGameTiers
+      .map((t) => {
+        const live = liveVoucherMap.get(t.code)
+        if (!live) return t
+        if (live.is_active === false) {
+          return { ...t, discount: 0 }
+        }
+        return {
+          ...t,
+          discount: Number(live.discount_value || 0),
+          discountType: live.discount_type === 'percent' ? 'percent' : 'fixed',
+        }
+      })
+      .sort((a, b) => a.minPoints - b.minPoints)
     const gameVoucherMinSpend = Number(
       storeConfig.gameVoucherMinSpend ?? DEFAULT_GAME_VOUCHER_MIN_SPEND
     )

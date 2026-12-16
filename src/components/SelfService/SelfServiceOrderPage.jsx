@@ -36,6 +36,7 @@ import {
   PAYMENT_STATUS_META,
   SELF_SERVICE_STATUS,
   appendItemsToSelfServiceOrder,
+  buildGameIframeSrc,
   calculateDistanceKm,
   claimQrisPaid,
   compressPaymentProofImage,
@@ -713,16 +714,16 @@ export default function SelfServiceOrderPage() {
     activeOrder?.order_mode === 'delivery' ||
     activeOrder?.table_no === 'Delivery'
 
-  const activeGameTiers = (menu.gameVoucherTiers || []).filter((t) => t.discount > 0)
-  const tiersParam = activeGameTiers
-    .map((t) => `${t.code}:${t.minPoints}:${t.discount}`)
-    .join(',')
-  const maxGameDiscount = activeGameTiers.reduce((m, t) => Math.max(m, t.discount), 0)
+  const activeGameTiers = (menu.gameVoucherTiers || []).filter((t) => t.code && t.discount > 0)
+  const topGameTier = activeGameTiers.slice(-1)[0]
+  const maxGameDiscountLabel = topGameTier
+    ? topGameTier.discountType === 'percent'
+      ? `${topGameTier.discount}%`
+      : formatRp(topGameTier.discount)
+    : formatRp(5000)
   const minGamePoints = activeGameTiers.length > 0 ? activeGameTiers[0].minPoints : 500
 
-  const gameIframeSrc = `/game/index.html?shop=${encodeURIComponent(
-    menu.shopName || 'NAQANO'
-  )}&store=${encodeURIComponent(storeCode)}${tiersParam ? `&tiers=${encodeURIComponent(tiersParam)}` : ''}`
+  const gameIframeSrc = buildGameIframeSrc(menu, storeCode)
 
   return (
     <div className="ss-shell">
@@ -1500,7 +1501,7 @@ export default function SelfServiceOrderPage() {
                 <p style={{ fontSize: 12.5, color: '#4b5563', lineHeight: 1.5 }}>
                   Main <strong>Barista Rush</strong> — mulai dari{' '}
                   <strong>{minGamePoints.toLocaleString('id-ID')} poin</strong> untuk dapat{' '}
-                  <strong>Voucher Diskon hingga {formatRp(maxGameDiscount || 5000)}</strong>.
+                  <strong>Voucher Diskon hingga {maxGameDiscountLabel}</strong>.
                 </p>
                 <button className="ss-submit-btn" onClick={() => setGameOpen(true)}>
                   Main Barista Rush
